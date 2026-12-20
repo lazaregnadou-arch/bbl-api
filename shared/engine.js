@@ -786,8 +786,8 @@ var CMD = {
   pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.');
     var bySt = a.role !== 'commercial', o;
     if (bySt) { o = orgOfActor(a); must(o, 'Organisation introuvable.'); must(o.com, 'Votre structure n’a pas de commercial BBL rattaché : contactez le DCM.'); }
-    else { must(S.orgs.some(function (z) { return z.com === a.ref; }), 'Aucun distributeur ni partenaire ne vous est rattaché : le DCM doit d’abord vous en rattacher un (Paramètres › Comptes).');
-      o = org(p.org); must(o && o.com === a.ref, 'Choisissez le distributeur ou le partenaire qui livrera ce PDV.'); }
+    // commercial BBL : jamais bloqué faute de structure rattachée — le PDV est livré par l'une de SES structures ou directement par BBL
+    else { o = org(p.org); must(o && (o.type === 'BBL' || o.com === a.ref), 'Choisissez le distributeur ou le partenaire qui livrera ce PDV (ou BBL en direct).'); }
     // garde-fou anti-doublon côté serveur : un PDV quasi certainement identique n'est jamais recréé sans confirmation explicite du commercial
     var dup = pdvMatch({ name: name, tel: p.tel, lat: p.lat, lng: p.lng, phash: p.phash }).filter(function (c) { return c.level === 'sûr'; })[0];
     if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');

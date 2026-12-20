@@ -69,7 +69,9 @@ test('R7 — pdvCreate pendant la visite : doublon sûr refusé sans confirmatio
   const r = run('pdvCreate', Object.assign({}, p, { confirmNew: true, phash: 'abcdefabcdef0123' }), C1);
   const x = S.pdvs.find(z => z.id === r.id); assert.deepEqual(x.phash, ['abcdefabcdef0123']); assert.equal(x.com, 'com1');
   assert.ok(S.audit.some(a => /écartée par le commercial/.test(JSON.stringify(a))), 'le choix du commercial est journalisé');
-  assert.throws(() => run('pdvCreate', { name: 'Nouveau', commune: 'Abobo', org: 'd1' }, C3), /Aucun distributeur ni partenaire ne vous est rattaché/);
+  // commercial sans structure rattachée : jamais bloqué, le PDV est livré par BBL en direct ; une structure d'un autre commercial reste refusée
+  assert.throws(() => run('pdvCreate', { name: 'Nouveau', commune: 'Abobo', org: 'd1' }, C3), /Choisissez le distributeur/);
+  const rd = run('pdvCreate', { name: 'Kiosque Direct Abobo', commune: 'Abobo', org: 'dir' }, C3); const xd = S.pdvs.find(z => z.id === rd.id); assert.equal(xd.org, 'dir'); assert.equal(xd.com, C3.ref);
   assert.throws(() => run('pdvCreate', { name: 'Nouveau', commune: 'Abobo', org: 'd2' }, C1), /Choisissez le distributeur/);
 });
 
