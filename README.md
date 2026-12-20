@@ -18,11 +18,13 @@ L'interface est dans le dépôt **bbl-energy-frontend** (site statique) ; elle a
 2. **Render** › New › Web Service › ce dépôt, ou Blueprint avec `render.yaml` :
    - Build `npm ci --omit=dev` · Start `node src/server.js --auto-init` · Health `/api/health` · Root Directory vide ;
    - offre Starter + disque `/var/data` (1 Go) ;
-   - Environment › *Add from .env* : contenu de `.env.production` (DATABASE_URL, ADMIN_PASSWORD, FRONTEND_ORIGIN complétés).
-3. **Domaine** : Settings › Custom Domains › `api.mondomaine.ci` (enregistrement CNAME chez le fournisseur du domaine).
-   Le frontend doit être sur le même domaine (`app.mondomaine.ci`) : sinon les navigateurs bloquent le cookie de connexion.
-4. Manual Deploy ; dans les journaux : « Mode API seule », « serveur démarré … PRODUCTION ».
-5. Vérifier `https://api.mondomaine.ci/api/health` : `"env":"production"` et l'empreinte `engine`.
+   - Environment › *Add from .env* : contenu de `.env.production` (DATABASE_URL et ADMIN_PASSWORD complétés).
+3. Manual Deploy ; dans les journaux : « Mode API seule », « serveur démarré … PRODUCTION ».
+4. Vérifier `https://<service>.onrender.com/api/health` : `"env":"production"` et l'empreinte `engine`.
+5. **Adresses gratuites Render** : le site statique du dépôt bbl-frontend relaie `/api/*` vers l'adresse de ce service
+   (règle *Rewrite*) ; les utilisateurs n'ouvrent que l'adresse du frontend. Deux adresses `…onrender.com` appelées
+   directement l'une par l'autre ne fonctionnent pas : le cookie de connexion serait bloqué (iPhone notamment).
+   **Avec un domaine** plus tard : `api.mondomaine.ci` + `app.mondomaine.ci`, et `FRONTEND_ORIGIN=https://app.mondomaine.ci`.
 
 ## Moteur partagé
 `shared/engine.js` existe en **deux copies identiques** (ce dépôt et bbl-energy-frontend). Ce dépôt est la référence :
