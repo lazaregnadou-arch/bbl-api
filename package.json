@@ -1,0 +1,23 @@
+{
+  "name": "bbl-energy-backend",
+  "version": "7.1.0",
+  "description": "BBL Energy — API (backend) : droits, moteur métier, PostgreSQL (Neon), synchronisation, rapports. Interface : dépôt bbl-energy-frontend",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "init:demo": "node src/server.js --init --demo",
+    "init:prod": "node src/server.js --init",
+    "migrer:sqlite": "node src/migrer_sqlite.js",
+    "tester:neon": "node scripts/tester-neon.js",
+    "test": "node --test \"shared/tests/*.test.js\" \"tests/*.test.js\"",
+    "test:unitaires": "node --test \"shared/tests/*.test.js\"",
+    "test:integration": "node --test \"tests/*.test.js\""
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

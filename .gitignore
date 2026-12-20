@@ -1,0 +1,17 @@
+# Données, sauvegardes et identifiants : ne JAMAIS publier
+data/
+*.db
+*.json.gz
+IDENTIFIANTS_INITIAUX.txt
+
+# Fichiers générés et dépendances
+dist/
+node_modules/
+
+# Secrets et configuration locale : seul le modèle .env.exemple est publié
+.env
+.env.*
+!.env.exemple
+.claude/
+
+*.log

@@ -1,0 +1,57 @@
+# BBL Energy — API (backend), PRODUCTION. Render › New › Blueprint › ce dépôt, ou création manuelle avec ces réglages.
+# Base de données : Neon (hors Render). Interface : dépôt bbl-energy-frontend (site statique), même domaine que l'API.
+# Domaine : Render › service › Settings › Custom Domains › api.mondomaine.ci (le frontend sur app.mondomaine.ci).
+services:
+  - type: web
+    name: bbl-energy-api
+    runtime: node
+    plan: starter            # payant : pas de mise en veille, disque possible
+    region: frankfurt        # même région que Neon (AWS eu-central-1)
+    branch: main
+    autoDeployTrigger: "off" # déploiement manuel (Manual Deploy) : rien ne part en production par erreur
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js --auto-init
+    healthCheckPath: /api/health
+    disk:
+      name: bbl-data
+      mountPath: /var/data   # sauvegardes fichiers (les données sont dans Neon)
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_NO_WARNINGS
+        value: "1"
+      - key: DATABASE_URL
+        sync: false   # SECRET : Neon › Connect › adresse « Pooled connection » (…-pooler…?sslmode=require&channel_binding=require)
+      - key: FRONTEND_ORIGIN
+        sync: false   # adresse du frontend, ex. https://app.bbl.ci (sans / final)
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FORCE_SECURE_COOKIE
+        value: "1"
+      - key: ADMIN_LOGIN
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false   # SECRET : 10 caractères minimum (premier démarrage)
+      - key: APP_ENV
+        value: production
+      - key: REQUIRE_DATABASE_URL
+        value: "1"
+      - key: DATA_DIR
+        value: /var/data
+      - key: REQUIRE_PERSISTENT_DISK
+        value: "1"
+      - key: AUTO_INIT
+        value: "1"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: SESSION_HOURS
+        value: "12"
+      - key: BACKUP_HOURS
+        value: "6"
+      - key: BACKUP_KEEP
+        value: "30"
+      - key: DB_BACKUP_KEEP
+        value: "7"
+      - key: REPORT_HOUR
+        value: "8"

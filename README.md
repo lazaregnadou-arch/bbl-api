@@ -1,0 +1,32 @@
+# BBL Energy — API (backend)
+
+Serveur Node.js de l'application commerciale BBL Energy : comptes et droits, moteur métier (`shared/engine.js`),
+base PostgreSQL hébergée chez **Neon**, synchronisation, sauvegardes, rapports.
+L'interface est dans le dépôt **bbl-energy-frontend** (site statique) ; elle appelle cette API.
+
+## Démarrer en local
+1. Node.js 22.13 ou plus récent, puis `npm install`.
+2. Copier `.env.exemple` en `.env` et renseigner `DATABASE_URL` (PostgreSQL local ou Neon).
+3. `npm run init:demo` (données de démonstration) puis `npm start` → API sur http://localhost:8080/api/.
+4. Pour le frontend local (http://localhost:5173) : `FRONTEND_ORIGIN=http://localhost:5173` dans `.env`.
+
+## Tests
+`npm test` (moteur + API ; PostgreSQL local requis, base `bbl_test` ou `TEST_DATABASE_URL`) · `npm run test:unitaires` (moteur seul, sans base).
+
+## Déployer sur Render
+1. **Neon** : un projet par environnement (production, recette), région Frankfurt ; copier l'adresse *Pooled connection*.
+2. **Render** › New › Web Service › ce dépôt, ou Blueprint avec `render.yaml` :
+   - Build `npm ci --omit=dev` · Start `node src/server.js --auto-init` · Health `/api/health` · Root Directory vide ;
+   - offre Starter + disque `/var/data` (1 Go) ;
+   - Environment › *Add from .env* : contenu de `.env.production` (DATABASE_URL, ADMIN_PASSWORD, FRONTEND_ORIGIN complétés).
+3. **Domaine** : Settings › Custom Domains › `api.mondomaine.ci` (enregistrement CNAME chez le fournisseur du domaine).
+   Le frontend doit être sur le même domaine (`app.mondomaine.ci`) : sinon les navigateurs bloquent le cookie de connexion.
+4. Manual Deploy ; dans les journaux : « Mode API seule », « serveur démarré … PRODUCTION ».
+5. Vérifier `https://api.mondomaine.ci/api/health` : `"env":"production"` et l'empreinte `engine`.
+
+## Moteur partagé
+`shared/engine.js` existe en **deux copies identiques** (ce dépôt et bbl-energy-frontend). Ce dépôt est la référence :
+après toute modification, copier le fichier dans le frontend et redéployer les deux. `/api/health` publie l'empreinte du moteur ;
+le frontend affiche un avertissement si la sienne diffère.
+
+Historique complet du projet (avant séparation) : dépôt bbl-energy.

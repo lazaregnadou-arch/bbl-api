@@ -1,0 +1,41 @@
+# BBL Energy — API (backend), RECETTE (offre gratuite, données fictives). Projet Neon de recette distinct de la production.
+services:
+  - type: web
+    name: bbl-energy-api-recette
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: recette
+    autoDeployTrigger: commit
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js --auto-init
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_NO_WARNINGS
+        value: "1"
+      - key: DATABASE_URL
+        sync: false   # SECRET : Neon › Connect › adresse « Pooled connection » (…-pooler…?sslmode=require&channel_binding=require)
+      - key: FRONTEND_ORIGIN
+        sync: false   # adresse du frontend, ex. https://app.bbl.ci (sans / final)
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FORCE_SECURE_COOKIE
+        value: "1"
+      - key: ADMIN_LOGIN
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false   # SECRET : 10 caractères minimum (premier démarrage)
+      - key: APP_ENV
+        value: recette
+      - key: AUTO_INIT_DEMO
+        value: "1"
+      - key: DATA_DIR
+        value: /tmp/bbl-recette
+      - key: STORAGE_MODE
+        value: temporaire
+      - key: RECETTE_TEST_PASSWORD
+        sync: false
+      - key: REPORT_TEST_CLOCK
+        value: "1"
