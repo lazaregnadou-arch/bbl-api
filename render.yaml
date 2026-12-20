@@ -23,8 +23,7 @@ services:
         value: "1"
       - key: DATABASE_URL
         sync: false   # SECRET : Neon › Connect › adresse « Pooled connection » (…-pooler…?sslmode=require&channel_binding=require)
-      - key: FRONTEND_ORIGIN
-        sync: false   # adresse du frontend, ex. https://app.bbl.ci (sans / final)
+      # FRONTEND_ORIGIN : inutile avec le relais /api/* du frontend (bbl-app) ; avec un domaine plus tard : https://app.mondomaine.ci
       - key: TRUST_PROXY
         value: "1"
       - key: FORCE_SECURE_COOKIE
@@ -43,8 +42,8 @@ services:
         value: "1"
       - key: AUTO_INIT
         value: "1"
-      - key: CLIENT_IP_HEADER
-        value: cf-connecting-ip
+      # CLIENT_IP_HEADER non défini : derrière le relais du frontend, l’API ne voit que l’adresse du relais
+      # (limitation des connexions par compte et appareil). Avec un domaine (API appelée directement) : cf-connecting-ip
       - key: SESSION_HOURS
         value: "12"
       - key: BACKUP_HOURS

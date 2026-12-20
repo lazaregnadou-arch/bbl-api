@@ -17,8 +17,7 @@ services:
         value: "1"
       - key: DATABASE_URL
         sync: false   # SECRET : Neon › Connect › adresse « Pooled connection » (…-pooler…?sslmode=require&channel_binding=require)
-      - key: FRONTEND_ORIGIN
-        sync: false   # adresse du frontend, ex. https://app.bbl.ci (sans / final)
+      # FRONTEND_ORIGIN : inutile avec le relais /api/* du frontend (bbl-app) ; avec un domaine plus tard : https://app.mondomaine.ci
       - key: TRUST_PROXY
         value: "1"
       - key: FORCE_SECURE_COOKIE
