@@ -112,7 +112,7 @@ test('photo justificative stockée côté serveur et consultable par un utilisat
   const def = r.body.state.defects.find(x => x.id === r.body.result.id); assert.ok(def.photoId);
   // l'indicateur « photo: true » sans image réellement envoyée n'est pas cru sur parole (recette locale du 04/12/2026)
   const nophoto = await d.cmd('defDeclare', { loc: 'org:d1', sku: 'BBL-TRB', packs: 1, motif: 'Autre motif', photo: true }); assert.equal(nophoto.status, 400); assert.match(nophoto.body.error, /Photo/i);
-  const ph = await fetch(BASE + 'photo/' + def.photoId, { headers: { Cookie: d.cookie } }); assert.equal(ph.status, 200); assert.equal(ph.headers.get('content-type'), 'image/png');
+  const ph = await fetch(BASE + 'photo/' + def.photoId, { headers: { Cookie: d.cookie } }); assert.equal(ph.status, 200); assert.equal(ph.headers.get('content-type'), 'image/png'); assert.equal(ph.headers.get('cache-control'), 'no-store', 'photo jamais gardée dans le cache du navigateur');
   assert.equal((await fetch(BASE + 'photo/' + def.photoId)).status, 401);
 });
 

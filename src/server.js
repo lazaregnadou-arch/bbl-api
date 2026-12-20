@@ -635,7 +635,7 @@ async function api(req, res, route, url) {
     // droits sur les photos (15.02, 21.14) : la photo doit figurer dans les données que le serveur autorise pour ce profil
     if (user.role !== 'manager') { await settled(); if (viewJSON(user).indexOf('"' + pid + '"') < 0) { denied(user, 'photo/' + pid, ip, 'hors périmètre'); return err(req, res, 403, 'Photo hors de votre périmètre.'); } }
     const p = await db.one('SELECT mime, data FROM photos WHERE id=$1', [pid]); if (!p) return err(req, res, 404, 'Photo introuvable.');
-    return send(req, res, 200, Buffer.from(p.data), p.mime, { 'Cache-Control': 'private, max-age=86400' }); }
+    return send(req, res, 200, Buffer.from(p.data), p.mime, { 'Cache-Control': 'no-store' }); } // aucune copie de la photo dans le cache du téléphone
   /* ----- administration : manager uniquement ----- */
   if (route.startsWith('admin/')) {
     if (user.role !== 'manager') { denied(user, route + ' (' + req.method + ')', ip, 'administration réservée au DCM'); return err(req, res, 403, 'Réservé au manager BBL.'); }
