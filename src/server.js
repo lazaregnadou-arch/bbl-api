@@ -696,7 +696,7 @@ async function api(req, res, route, url) {
     }
     if (sub === 'backup-db') { const name = await dbBackupNow('manuelle'); log('Copie intégrale manuelle', name, 'par', user.login); const buf = fs.readFileSync(path.join(BK_DIR, name));
       res.writeHead(200, Object.assign({ 'Content-Type': 'application/gzip', 'Content-Length': buf.length, 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="' + name + '"' }, SEC, cors(req))); return res.end(buf); }
-    if (sub === 'info') { await settled(); return send(req, res, 200, { db: safeDb(DATABASE_URL), dbBackups: dbBackupList().slice(0, 10), v: VERSION, commands: (await db.one('SELECT COUNT(*) n FROM commands')).n, autoHours: BACKUP_HOURS, keep: BACKUP_KEEP,
+    if (sub === 'info') { await settled(); return send(req, res, 200, { dbBackups: dbBackupList().slice(0, 10), v: VERSION, commands: (await db.one('SELECT COUNT(*) n FROM commands')).n, autoHours: BACKUP_HOURS, keep: BACKUP_KEEP,
       snapshots: await db.all('SELECT version, ts, reason, octet_length(data) size FROM snapshots ORDER BY version DESC LIMIT 20'),
       history: (await db.all('SELECT version, ts, login, cmd, ok, error, ip FROM commands ORDER BY id DESC LIMIT 40')).map(h => Object.assign(h, { ok: !!h.ok })) }); }
     if (sub === 'backup') { const out = await serial(async () => { const name = await fileBackup('manuelle'); return { name, json: JSON.stringify(await exportPayload(false)) }; }); log('Sauvegarde manuelle', out.name, 'par', user.login);

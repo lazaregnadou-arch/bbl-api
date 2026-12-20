@@ -93,6 +93,7 @@ test('droits serveur : un distributeur ne peut pas approuver ; double approbatio
   const again = await m.cmd('mvApprove', { id }); assert.equal(again.status, 400);
   const v1 = (await m.req('state')).body.v; assert.equal(v1, v0 + 1, 'un refus ne crée pas de version');
   const adm = (await m.req('admin/info')).body; assert.ok(adm.history.some(h => !h.ok && h.cmd === 'mvApprove'));
+  assert.ok(!('db' in adm) && !/postgres(ql)?:\/\//.test(JSON.stringify(adm)), 'l’adresse de la base n’est jamais envoyée à l’interface');
 });
 
 test('concurrence : deux expéditions simultanées du même mouvement → une seule acceptée', async () => {
