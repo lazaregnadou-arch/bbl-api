@@ -1132,18 +1132,20 @@ function reduceNeeds(pid, item, qty) {
     if (qty <= 0) return; var a = Math.min(qty, n.qtyNeed); n.qtyNeed -= a; qty -= a; var b = Math.min(qty, n.qtyReplace); n.qtyReplace -= b; qty -= b;
     n.hist.push({ ts: now(), by: who(), what: 'Installation de ' + (a + b) + ' ' + item.type }); if (needOpenQty(n) === 0) { n.status = 'satisfait'; n.doneTs = now(); } });
 }
-/* traitement visibilité d'une visite (constat obligatoire, déploiement conditionnel, besoins) */
+/* traitement visibilité d'une visite (constat facultatif, déploiement conditionnel, besoins facultatifs) */
 function visitVisibility(p, a, x, v, ts, gps) {
   var vv = p.vis; if (!vv) return null; var V = vis(); var key = actorKey(a); var out = { obs: null, dep: [], needs: 0, pending: false };
-  must(vv.has === 'oui' || vv.has === 'non', 'Indiquez si le PDV dispose de supports de visibilité BBL.');
-  var state = vv.has === 'oui' ? vv.state : NA; if (vv.has === 'oui') must(VIS_STATES.indexOf(state) >= 0, 'Indiquez l’état de la visibilité (Bon, Moyen ou Dégradé).');
-  must(vv.deployed === 'oui' || vv.deployed === 'non', 'Indiquez si des supports de visibilité ont été déployés lors de cette visite.');
+  // questions facultatives : sans réponse, aucun constat n'est enregistré (le PDV reste « non évalué ») et rien n'est déployé
+  var has = vv.has === 'oui' || vv.has === 'non' ? vv.has : null;
+  var state = has === 'oui' ? (VIS_STATES.indexOf(vv.state) >= 0 ? vv.state : null) : has === 'non' ? NA : null;
+  var deployed = vv.deployed === 'oui' ? 'oui' : 'non';
   var items = [];
-  if (vv.deployed === 'oui') {
+  if (deployed === 'oui') {
     must(p.depPhotoId || p.depPhoto, VIS_PHOTO_MSG);
     items = (vv.items || []).map(function (it) { var c = supItem(it.ref); must(c, 'Support inconnu : ' + it.ref); var q = intOf(it.qty); must(Number.isInteger(q) && q > 0 && q < 1000, 'Quantité installée invalide.'); return { c: c, q: q }; });
     must(items.length, 'Sélectionnez le support déployé et la quantité installée.');
-    must(vv.has === 'oui', 'Après une installation, le constat doit indiquer la présence de visibilité (état après installation).');
+    must(has === 'oui', 'Après une installation, le constat doit indiquer la présence de visibilité (état après installation).');
+    must(state, 'Indiquez l’état de la visibilité après installation (Bon, Moyen ou Dégradé).');
   }
   var loc = visLocOf(a);
   items.forEach(function (it) {
@@ -1161,10 +1163,10 @@ function visitVisibility(p, a, x, v, ts, gps) {
     V.deployments.push(dep); out.dep.push(dep);
     ['dg', 'mgr', 'rcom'].forEach(function (k) { notify(k, 'Déploiement de supports de visibilité', x.name + ' · ' + it.c.type + ' ' + it.c.gamme + ' × ' + it.q + ' · ' + actorKeyName(key)); });
   });
-  var o = { id: ref('OBS'), visit: v.id, pdv: x.id, by: key, ts: ts, has: vv.has, state: state, gps: gps, photoId: p.photoId || null, depPhotoId: items.length ? (p.depPhotoId || null) : null, status: 'valide' };
-  V.obs.push(o); out.obs = o;
+  var o = state ? { id: ref('OBS'), visit: v.id, pdv: x.id, by: key, ts: ts, has: has, state: state, gps: gps, photoId: p.photoId || null, depPhotoId: items.length ? (p.depPhotoId || null) : null, status: 'valide' } : null;
+  if (o) { V.obs.push(o); out.obs = o; }
   (vv.needs || []).filter(function (n) { return n && (intOf(n.qtyNeed || 0) + intOf(n.qtyReplace || 0)) > 0; }).forEach(function (n) { upsertNeed(x, n, key, ts); out.needs++; });
-  v.vis = { has: vv.has, state: state, deployed: vv.deployed, dep: out.dep.map(function (d) { return d.id; }) };
+  v.vis = { has: has, state: state, deployed: deployed, dep: out.dep.map(function (d) { return d.id; }) };
   return out;
 }
 

@@ -93,10 +93,10 @@ test('H09 — aucun horaire imposé : ni seuil horaire, ni alerte de retard, ni 
 });
 
 /* ===================== Section 21 : visibilité et dotations ===================== */
-test('T01 — « Oui » rend l’état obligatoire ; « Non » enregistre « Non applicable »', () => {
+test('T01 — questions facultatives : sans réponse, aucun constat ; « Non » enregistre « Non applicable »', () => {
   fixture(); const vid = 'VIS-T01AAAA';
-  assert.throws(() => run('visitFinish', { vid, pdv: 'pdv1', photo: true, result: 'Stock suffisant', startTs: ymd(0, 1), vis: { has: 'oui', deployed: 'non' } }, C1), /état de la visibilité/);
-  assert.throws(() => run('visitFinish', { vid, pdv: 'pdv1', photo: true, result: 'Stock suffisant', startTs: ymd(0, 1), vis: { deployed: 'non' } }, C1), /supports de visibilité BBL/);
+  run('visitFinish', { vid: 'VIS-T01VIDE', pdv: 'pdv2', photo: true, result: 'Stock suffisant', startTs: ymd(0, 2), vis: { has: null, state: null, deployed: null, items: {}, needs: [] } }, C1);
+  assert.equal(S.vis.obs.length, 0, 'aucune réponse : visite enregistrée sans constat'); assert.equal(S.vis.needs.length, 0);
   run('visitFinish', { vid, pdv: 'pdv1', photo: true, result: 'Stock suffisant', startTs: ymd(0, 1), vis: { has: 'non', state: 'bon', deployed: 'non' } }, C1);
   assert.equal(S.vis.obs[0].state, 'Non applicable'); assert.equal(E.pdvVisState('pdv1').code, 'non'); assert.equal(E.pdvVisState('pdv2').code, 'ne', 'non évalué ≠ sans visibilité');
 });
