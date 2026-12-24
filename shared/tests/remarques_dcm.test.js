@@ -127,3 +127,14 @@ test('R3 — « Directrice Communication » : ancien libellé renommé à la mis
   assert.equal(up.users.find(x => x.id === 'rcomX').name, 'Directrice Communication');
   assert.ok(!/Responsable Communication/.test(JSON.stringify(E.blankState(false).users)));
 });
+
+test('Villes saisies au clavier : ville connue reconnue sans accents ni majuscules, nouvelle ville acceptée, ville vide refusée', () => {
+  const base = { type: 'Distributeur', com: 'com1', gest: 'g1' };
+  run('orgCreate', Object.assign({ name: 'Distri Bouaké', city: '  bouake ' }, base), M);
+  assert.equal(S.orgs.find(o => o.name === 'Distri Bouaké').city, 'Bouaké');
+  run('orgCreate', Object.assign({ name: 'Distri Gagnoa', city: 'gagnoa' }, base), M);
+  assert.equal(S.orgs.find(o => o.name === 'Distri Gagnoa').city, 'Gagnoa');
+  assert.throws(() => run('orgCreate', Object.assign({ name: 'Distri Sans Ville', city: '   ' }, base), M), /Ville obligatoire/);
+  run('commercialCreate', { name: 'Yao Gagnoa', city: 'GAGNOA' }, M);
+  assert.equal(S.users.find(u => u.name === 'Yao Gagnoa').city, 'GAGNOA'.charAt(0) + 'agnoa', 'une ville déjà saisie est réutilisée telle quelle');
+});

@@ -36,6 +36,15 @@ function must(cond, msg) { if (!cond) fail(msg); }
 var CITIES = { 'Abidjan': [262, 300], 'Bouaké': [238, 168], 'Yamoussoukro': [214, 205], 'San-Pédro': [118, 318], 'Daloa': [150, 205], 'Korhogo': [200, 62], 'Man': [72, 182] };
 var CITY_GPS = { 'Abidjan': [5.3600, -4.0083], 'Bouaké': [7.6900, -5.0300], 'Yamoussoukro': [6.8276, -5.2893], 'San-Pédro': [4.7485, -6.6363], 'Daloa': [6.8770, -6.4503], 'Korhogo': [9.4580, -5.6296], 'Man': [7.4125, -7.5538] };
 var CI_SHAPE = 'M60,95 L115,40 L190,28 L260,40 L312,70 L318,130 L300,190 L310,250 L300,300 L240,318 L170,322 L110,330 L70,318 L58,270 L40,220 L50,170 L32,130 Z';
+/* ville saisie au clavier : une ville connue est reconnue sans tenir compte des accents ni des majuscules (« bouake » → « Bouaké ») ;
+   toute autre ville est acceptée telle quelle (première lettre en majuscule). Les villes connues servent aux positions sur la carte. */
+var cityKey = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+function cityName(s) {
+  var v = String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 40); if (!v) return '';
+  var k = cityKey(v), known = Object.keys(CITIES).find(function (c) { return cityKey(c) === k; }); if (known) return known;
+  var seen = (S && S.pdvs ? S.pdvs : []).concat(S && S.orgs ? S.orgs : [], S && S.users ? S.users : []).map(function (x) { return x.city; }).find(function (c) { return c && cityKey(c) === k; });
+  return seen || v.charAt(0).toUpperCase() + v.slice(1);
+}
 var COMMUNES = ['Yopougon', 'Abobo', 'Cocody', 'Adjamé', 'Treichville', 'Marcory', 'Koumassi', 'Port-Bouët', 'Plateau', 'Attécoubé', 'Bingerville', 'Anyama', 'Songon'];
 var PDV_TYPES = ['Boutique', 'Maquis', 'Kiosque', 'Bar', 'Supérette', 'Station', 'Grossiste'];
 var FIRST = ['Tantie Rose', 'Le Baobab', 'Sainte Rita', 'Chez Ali', 'La Joie', 'Le Carrefour', 'Bon Coin', 'Chez Fanta', 'Le Palmier', 'Mama Africa', 'Le Phare', 'Belle Vue', 'Chez Moussa', 'Étoile', 'Le Rond-Point', 'Grâce Divine', 'Chez Yao', 'La Rose', 'Le Calao', 'Les Amis'];
@@ -750,7 +759,7 @@ var CMD = {
     if (p.withPdv) S.pdvs.filter(function (x) { return x.org === o.id; }).forEach(function (x) { x.com = p.com; });
     audit('Rattachement de ' + o.name + ' transféré de ' + old + ' à ' + uname(p.com)); return { msg: 'Rattachement transféré' }; },
   orgCreate: function (p, a) { needRole(a, ['manager']); var name = str(p.name, 80); must(name, 'Raison sociale obligatoire.'); must(!S.orgs.some(function (o) { return o.name.toLowerCase() === name.toLowerCase(); }), 'Une organisation porte déjà ce nom.');
-    must(['Distributeur', 'Partenaire'].indexOf(p.type) >= 0, 'Type invalide.'); must(CITIES[p.city], 'Ville invalide.'); must(user(p.com) && user(p.com).role === 'COM' && user(p.com).status !== 'inactif', 'Commercial BBL de rattachement obligatoire.');
+    must(['Distributeur', 'Partenaire'].indexOf(p.type) >= 0, 'Type invalide.'); p.city = cityName(p.city); must(p.city, 'Ville obligatoire.'); must(user(p.com) && user(p.com).role === 'COM' && user(p.com).status !== 'inactif', 'Commercial BBL de rattachement obligatoire.');
     var g = gestForLink(p.gest); // le gestionnaire (qui fournit le stock) est obligatoire : la structure rejoint son portefeuille
     var pt = p.type === 'Distributeur' && p.partner ? org(p.partner) : null; if (p.type === 'Distributeur' && p.partner) must(pt && pt.type === 'Partenaire', 'Partenaire introuvable.');
     var credit = intOf(p.credit); if (isNaN(credit) || credit <= 0) credit = 3e6; var adj = intOf(p.adj); if (isNaN(adj)) adj = 200;
@@ -761,7 +770,7 @@ var CMD = {
     audit('Création de ' + p.type.toLowerCase() + ' « ' + name + ' » : commercial BBL ' + uname(p.com) + ', gestionnaire ' + g.name + ' (portefeuille ' + pfById(g.pf).name + ')' + (pt ? ', sous le partenaire ' + pt.name : ''));
     gestsOf(g.pf).forEach(function (u) { notify(u.id, 'Nouvelle structure dans votre portefeuille', name); }); notify(p.com, 'Nouvelle structure rattachée', name);
     return { id: id, msg: 'Organisation créée avec son contrat' }; },
-  commercialCreate: function (p, a) { needRole(a, ['manager']); var name = str(p.name, 60); must(name, 'Nom obligatoire.'); must(CITIES[p.city], 'Ville invalide.');
+  commercialCreate: function (p, a) { needRole(a, ['manager']); var name = str(p.name, 60); must(name, 'Nom obligatoire.'); p.city = cityName(p.city); must(p.city, 'Ville obligatoire.');
     var n = 1; while (user('com' + n)) n++; var id = 'com' + n; S.users.push({ id: id, name: name, role: 'COM', org: 'dir', city: p.city, zone: str(p.zone, 80), phone: str(p.phone, 30), status: 'actif' }); S.stock['com:' + id] = {};
     S.targets[id] = { visites: intOf(p.visites) || 220, uniques: intOf(p.uniques) || 60, nouveaux: intOf(p.nouveaux) || 8, ca: intOf(p.ca) || 10000000 };
     audit('Commercial BBL « ' + name + ' » créé'); return { id: id, msg: 'Commercial créé (' + id + ')' }; },
@@ -792,9 +801,9 @@ var CMD = {
     var dup = pdvMatch({ name: name, tel: p.tel, lat: p.lat, lng: p.lng, phash: p.phash }).filter(function (c) { return c.level === 'sûr'; })[0];
     if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');
     if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : ' Faites la visite sur ce PDV.'));
-    var city = CITIES[p.city] ? p.city : 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
+    var city = cityName(p.city) || 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
     var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
-    var xy = lat != null ? gpsToMap(lat, lng) : [CITIES[city][0] + rnd(-10, 10), CITIES[city][1] + rnd(-8, 8)];
+    var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
     var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
@@ -1528,7 +1537,7 @@ Object.assign(CMD, {
     if (name !== x.name) { ch.push('nom ' + x.name + ' → ' + name); x.name = name; }
     if (p.zone != null && str(p.zone, 80) !== (x.zone || '')) { ch.push('zone de travail « ' + (x.zone || '') + ' » → « ' + str(p.zone, 80) + ' »'); x.zone = str(p.zone, 80); }
     if (p.phone != null && str(p.phone, 30) !== (x.phone || '')) { ch.push('téléphone modifié'); x.phone = str(p.phone, 30); }
-    if (p.city != null && p.city !== x.city && (o || u.role === 'COM')) { must(CITIES[p.city], 'Ville invalide.'); ch.push('ville ' + (x.city || '—') + ' → ' + p.city); x.city = p.city; }
+    if (p.city != null && p.city !== x.city && (o || u.role === 'COM')) { p.city = cityName(p.city); must(p.city, 'Ville obligatoire.'); if (p.city !== x.city) ch.push('ville ' + (x.city || '—') + ' → ' + p.city); x.city = p.city; }
     if (!ch.length) return { msg: 'Aucune modification' };
     audit('Fiche ' + x.id + ' : ' + ch.join(' ; ')); return { msg: 'Fiche mise à jour' }; },
   /* suppression d'un compte : la fiche de la personne est archivée (historique des ventes, visites et stocks conservé) */
