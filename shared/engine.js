@@ -903,17 +903,29 @@ var CMD = {
     var id = 'o' + Math.random().toString(36).slice(2, 7);
     S.orgs.push({ id: id, type: p.type, name: name, city: p.city, com: p.com, mgr: 'mgr1', partner: pt ? pt.id : null, pf: g.pf, since: now(), phone: str(p.phone, 30), zone: str(p.zone, 80) });
     S.contracts.push({ id: 'CTR-' + id.toUpperCase() + '-01', org: id, start: now(), end: now() + 365 * DAY, prices: Object.fromEntries(PRODUCTS.map(function (x) { return [x.sku, x.cess + adj]; })), credit: credit, delay: 7, period: 'hebdomadaire', indirect: pt ? { partner: pt.id, rate: 100, products: 'tous' } : null, returns: 'Invendus repris sous 30 jours', avenants: [], history: [], status: 'actif' });
-    S.attachHist.push({ org: id, partner: pt ? pt.id : null, com: p.com, mgr: 'mgr1', from: now(), to: null }); S.stock['org:' + id] = {}; S.targets[id] = { volume: intOf(p.volume) || 300, ca: intOf(p.ca) || 2000000 };
+    S.attachHist.push({ org: id, partner: pt ? pt.id : null, com: p.com, mgr: 'mgr1', from: now(), to: null }); S.stock['org:' + id] = {}; S.targets[id] = { volume: intOf(p.volume) || 0, ca: intOf(p.ca) || 0 };
     audit('Création de ' + p.type.toLowerCase() + ' « ' + name + ' » : commercial BBL ' + uname(p.com) + ', gestionnaire ' + g.name + ' (portefeuille ' + pfById(g.pf).name + ')' + (pt ? ', sous le partenaire ' + pt.name : ''));
     gestsOf(g.pf).forEach(function (u) { notify(u.id, 'Nouvelle structure dans votre portefeuille', name); }); notify(p.com, 'Nouvelle structure rattachée', name);
     return { id: id, msg: 'Organisation créée avec son contrat' }; },
   commercialCreate: function (p, a) { needRole(a, ['manager']); var name = str(p.name, 60); must(name, 'Nom obligatoire.'); p.city = cityName(p.city); must(p.city, 'Ville obligatoire.');
     var n = 1; while (user('com' + n)) n++; var id = 'com' + n; S.users.push({ id: id, name: name, role: 'COM', org: 'dir', city: p.city, zone: str(p.zone, 80), phone: str(p.phone, 30), status: 'actif' }); S.stock['com:' + id] = {};
-    S.targets[id] = { visites: intOf(p.visites) || 220, uniques: intOf(p.uniques) || 60, nouveaux: intOf(p.nouveaux) || 8, ca: intOf(p.ca) || 10000000 };
+    S.targets[id] = { visites: intOf(p.visites) || 0, uniques: intOf(p.uniques) || 0, nouveaux: intOf(p.nouveaux) || 0, ca: intOf(p.ca) || 0 };
     audit('Commercial BBL « ' + name + ' » créé'); return { id: id, msg: 'Commercial créé (' + id + ')' }; },
   targetsSet: function (p, a) { needRole(a, ['manager']); var t = S.targets[p.id] = S.targets[p.id] || {};
     ['visites', 'uniques', 'nouveaux', 'ca', 'volume'].forEach(function (k) { if (p[k] !== undefined && p[k] !== '') { var v = intOf(p[k]); must(v >= 0, 'Objectif invalide.'); t[k] = v; } });
     audit('Objectifs de ' + (user(p.id) ? uname(p.id) : shortName(p.id)) + ' mis à jour'); return { msg: 'Objectifs enregistrés' }; },
+  /* objectifs mensuels d'un acteur, pour un ou plusieurs mois ; tout à zéro = objectifs retirés */
+  goalSet: function (p, a) { needRole(a, ['manager']); var u = user(p.id), o = org(p.id), com = !!(u && u.role === 'COM' && u.status !== 'inactif'); must(com || (o && ['Distributeur', 'Partenaire'].indexOf(o.type) >= 0), 'Choisissez un commercial BBL, un partenaire ou un distributeur.');
+    var M = Array.isArray(p.months) ? p.months.filter(function (m, i, L) { return L.indexOf(m) === i; }) : []; must(M.length && M.length <= 12 && M.every(function (m) { return /^20\d\d-(0[1-9]|1[0-2])$/.test(m); }), 'Mois invalide.');
+    var n = function (v, lbl) { if (v == null || v === '') return 0; var x = Number(v); must(Number.isInteger(x) && x >= 0 && x <= 1e6, 'Objectif invalide : ' + lbl + '.'); return x; };
+    var vis = n(p.visites, 'visites'), nv = n(p.nouveaux, 'nouveaux PDV'), qty = {}, px = {}, src = p.qty || {};
+    Object.keys(src).forEach(function (k) { must(PRODUCTS.some(function (x) { return x.sku === k; }), 'Produit inconnu.'); var q = n(src[k], P(k).short); if (q) { qty[k] = q; px[k] = P(k).pv; } });
+    var t = S.targets[p.id] || (S.targets[p.id] = {}), old = t.m || {}, nm = o ? o.name : u.name, lbl = M.join(', '), none = !vis && !nv && !Object.keys(qty).length;
+    must(!none || M.some(function (m) { return old[m]; }), 'Renseignez au moins un objectif.');
+    var nx = Object.assign({}, old); M.forEach(function (m) { if (none) delete nx[m]; else nx[m] = { visites: vis, nouveaux: nv, qty: Object.assign({}, qty), px: Object.assign({}, px), ca: goalCa(qty, px), at: now(), by: who() }; }); t.m = nx;
+    audit(none ? 'Objectifs de ' + nm + ' retirés (' + lbl + ')' : 'Objectifs mensuels de ' + nm + ' (' + lbl + ') : ' + vis + ' visites, ' + nv + ' nouveaux PDV, ' + (Object.keys(qty).map(function (k) { return P(k).short + ' ' + qty[k] + ' pk'; }).join(', ') || 'aucune quantité') + ' · CA prévisionnel ' + fmt(goalCa(qty, px)));
+    if (!none) notify(o ? 'org:' + o.id : u.id, 'Vos objectifs mensuels', lbl + ' · ' + vis + ' visites · ' + nv + ' nouveaux PDV · CA ' + fmt(goalCa(qty, px)));
+    return { msg: none ? 'Objectifs retirés' : 'Objectifs enregistrés' }; },
   productUpdate: function (p, a) { needRole(a, ['manager']); var x = PRODUCTS.find(function (z) { return z.sku === p.sku; }); must(x, 'Produit inconnu.'); var c = intOf(p.cess), v = intOf(p.pv);
     must(c > 0 && v > 0, 'Prix invalides.'); var old = x.cess + ' / ' + x.pv; x.cess = c; x.pv = v; audit('Catalogue ' + x.sku + ' : cession/PV ' + old + ' → ' + c + ' / ' + v + ' (les contrats existants ne sont pas modifiés)'); return { msg: 'Catalogue mis à jour' }; },
   paramsSave: function (p, a) { needRole(a, ['manager']); var pr = S.params; var low = intOf(p.lowPacks), ret = intOf(p.retardDays), wd = intOf(p.wowDrop), md = intOf(p.momDrop), gd = intOf(p.gpsMaxDist), sc = intOf(p.stagnationConquete);
@@ -929,7 +941,7 @@ var CMD = {
   /* création d'un PDV : par le commercial BBL (visite, fiche) ou, depuis le formulaire de vente (arbitrage du 20/12/2026), par la structure
      elle-même (distributeur, partenaire, commercial externe) : le PDV est alors rattaché à SA structure, suivi par le commercial BBL de la
      structure, qui est notifié pour le vérifier à sa prochaine visite ; l'anti-doublon s'applique dans tous les cas. */
-  pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.');
+  pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.'); must(str(p.type), 'Choisissez le type de point de vente.');
     var bySt = a.role !== 'commercial', o;
     if (bySt) { o = orgOfActor(a); must(o, 'Organisation introuvable.'); must(o.com, 'Votre structure n’a pas de commercial BBL rattaché : contactez le DCM.'); }
     // commercial BBL : jamais bloqué faute de structure rattachée — le PDV est livré par l'une de SES structures ou directement par BBL
@@ -942,10 +954,15 @@ var CMD = {
     var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : p.type ? 'Autre' : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
+    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
     S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
     if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
+  /* correction du type d'un PDV déjà enregistré : son commercial BBL ou le DCM ; ancien et nouveau type gardés au journal */
+  pdvType: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.');
+    must(PDV_TYPES.indexOf(p.type) >= 0, 'Choisissez un type dans la liste.'); must(p.type !== x.type, 'Ce PDV est déjà enregistré comme « ' + x.type + ' ».');
+    var old = x.type; x.type = p.type; audit('Type du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + old + ' → ' + x.type); if (isMgr(a) && x.com) notify(x.com, 'Type de PDV corrigé', x.name + ' · ' + old + ' → ' + x.type);
+    return { msg: 'Type corrigé : ' + x.type }; },
   visitFinish: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var key = actorKey(a); var me = a.role === 'commercial' ? user(a.ref) : null; var x = pdv(p.pdv);
     must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.'); if (a.role === 'commercial') must(me, 'Commercial introuvable.');
     must(p.result, 'Résultat de la visite obligatoire.'); must(p.photo || p.photoId || p.photoHash, 'Photo du point de vente obligatoire.');
@@ -1010,8 +1027,8 @@ var CMD = {
     S.users.push({ id: id, name: n, role: 'CDI', org: a.ref, status: 'actif', target: 0, phone: str(p.phone, 30) }); audit('Commercial interne « ' + n + ' » créé par ' + org(a.ref).name); return { id: id, msg: 'Commercial interne créé' }; },
   cdiToggle: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = user(p.id); must(u && u.role === 'CDI' && u.org === a.ref, 'Commercial introuvable.'); u.status = u.status === 'inactif' ? 'actif' : 'inactif'; audit('Commercial interne ' + u.name + ' : ' + u.status); return { msg: u.name + ' : ' + u.status }; },
   targetsSave: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var o = org(a.ref); var team = S.users.filter(function (u) { return u.role === 'CDI' && u.org === o.id && u.status !== 'inactif'; });
-    must(team.length, 'Aucun commercial interne actif.'); var vals = team.map(function (u) { return intOf((p.values || {})[u.id]) || 0; }); var sum = vals.reduce(function (x, y) { return x + y; }, 0); var T = (S.targets[o.id] || { volume: 500 }).volume;
-    must(sum >= T, 'Refusé : la somme (' + sum + ') est inférieure à l’objectif BBL (' + T + ' packs).'); must(sum <= T * 1.5, 'Refusé : la somme dépasse 150 % de l’objectif BBL.');
+    must(team.length, 'Aucun commercial interne actif.'); var vals = team.map(function (u) { return intOf((p.values || {})[u.id]) || 0; }); var sum = vals.reduce(function (x, y) { return x + y; }, 0); var T = tgtOf(o.id).volume || 0;
+    must(sum >= T, 'Refusé : la somme (' + sum + ') est inférieure à l’objectif BBL (' + T + ' packs).'); must(!T || sum <= T * 1.5, 'Refusé : la somme dépasse 150 % de l’objectif BBL.');
     team.forEach(function (u, i) { u.target = vals[i]; }); audit('Objectifs internes de ' + o.name + ' enregistrés (' + sum + ' packs)'); return { msg: 'Répartition enregistrée' }; },
   quarDispose: function (p, a) { needRole(a, ['manager']); var loc = p.loc || 'dir'; var units = intOf(p.packs) * P(p.sku).upp; must(units > 0, 'Quantité obligatoire.');
     must(qOf('quar', loc, p.sku) >= units, 'Quantité en quarantaine insuffisante (' + packs(qOf('quar', loc, p.sku), p.sku) + ').'); must(p.mode === 'destruction' || p.mode === 'regul', 'Décision invalide.');
@@ -1047,6 +1064,45 @@ function salesSum(L) { var r = { n: L.length, packs: 0, ca: 0, by: {} };
   L.forEach(function (s) { r.ca += s.amount; s.lines.forEach(function (l) { var b = r.by[l.sku] || (r.by[l.sku] = { packs: 0, ca: 0 }), k = l.units / P(l.sku).upp; b.packs += k; b.ca += l.total; r.packs += k; }); }); return r; }
 /* prix de vente saisi par le vendeur ; absent (téléphone pas encore à jour, visite en attente d'envoi) : prix conseillé */
 function salePrice(l) { var v = l.price == null || l.price === '' ? P(l.sku).pv : intOf(l.price); must(v > 0 && v < 1e7, 'Prix de vente invalide pour ' + P(l.sku).short + '.'); return v; }
+/* ============ Objectifs mensuels (fixés par le DCM) ============
+   S.targets[acteur].m['AAAA-MM'] = { visites, nouveaux, qty: { produit: packs }, px: { produit: prix conseillé }, ca }.
+   Le CA prévisionnel est toujours calculé (quantités × prix conseillés du catalogue, figés à l'enregistrement).
+   Trimestre et année = somme de leurs mois. Les anciens objectifs (S.targets[acteur].visites, ca…) ne servent plus que tant
+   qu'aucun objectif mensuel n'a été fixé pour l'acteur. Mois en heure d'Abidjan (UTC). */
+function ymOf(ts) { return new Date(ts == null ? now() : ts).toISOString().slice(0, 7); }
+function ymAdd(ym, n) { return ymOf(Date.UTC(+ym.slice(0, 4), +ym.slice(5) - 1 + n, 1)); }
+function ymRange(ym) { return [Date.parse(ym + '-01T00:00:00Z'), Date.parse(ymAdd(ym, 1) + '-01T00:00:00Z')]; }
+function goalMonths(kind, ym) { var y = ym.slice(0, 4), m = +ym.slice(5), a = kind === 'annee' ? 1 : kind === 'trimestre' ? Math.floor((m - 1) / 3) * 3 + 1 : m, n = kind === 'annee' ? 12 : kind === 'trimestre' ? 3 : 1, L = [];
+  for (var i = 0; i < n; i++) L.push(ymAdd(y + '-' + String(a).padStart(2, '0'), i)); return L; }
+function goalOf(id, ym) { return ((S.targets[id] || {}).m || {})[ym] || null; }
+function hasGoals(id) { return Object.keys((S.targets[id] || {}).m || {}).length > 0; }
+function goalCa(qty, px) { return Object.keys(qty).reduce(function (a, k) { return a + qty[k] * (px ? px[k] : P(k).pv); }, 0); }
+/* objectifs du mois en cours pour les autres écrans */
+function tgtOf(id) { if (!hasGoals(id)) return S.targets[id] || {}; var g = goalOf(id, ymOf()); if (!g) return { visites: 0, nouveaux: 0, ca: 0, volume: 0 };
+  return { visites: g.visites, nouveaux: g.nouveaux, ca: g.ca, volume: Object.keys(g.qty).reduce(function (a, k) { return a + g.qty[k]; }, 0) }; }
+/* objectif de CA d'une période quelconque, au prorata des jours */
+function caGoal(id, from, to) { if (!hasGoals(id)) return ((S.targets[id] || {}).ca || 0) * (to - from) / DAY / 30;
+  var s = 0; for (var ym = ymOf(from); ymRange(ym)[0] < to; ym = ymAdd(ym, 1)) { var g = goalOf(id, ym), r = ymRange(ym); if (g) s += g.ca * (Math.min(to, r[1]) - Math.max(from, r[0])) / (r[1] - r[0]); } return s; }
+/* réalisé d'un acteur sur [a, b[. Commercial BBL : ses visites, les PDV et les ventes de son portefeuille (ventes de ses structures comprises) ;
+   structure : visites de son équipe, ses PDV, ses ventes. Nouveau PDV = créé dans la période et ayant déjà acheté. */
+function goalReal(id, a, b) {
+  var com = !org(id), inP = function (ts) { return ts >= a && ts < b; }, team = {};
+  if (com) team[id] = 1; else { team['org:' + id] = 1; S.users.forEach(function (u) { if (u.role === 'CDI' && u.org === id) team[u.id] = 1; }); }
+  var V = salesSum(S.sales.filter(function (s) { return inP(s.ts) && (com ? s.by === id : s.seller === 'org:' + id); })), q = {}; Object.keys(V.by).forEach(function (k) { q[k] = V.by[k].packs; });
+  return { visites: S.visits.filter(function (v) { return inP(v.ts) && team[v.by] && !v.open && v.status !== 'contestée'; }).length,
+    nouveaux: S.pdvs.filter(function (p) { return (com ? p.com : p.org) === id && inP(p.created) && p.firstSale; }).length, qty: q, packs: V.packs, ca: V.ca };
+}
+/* suivi : pour chaque indicateur, objectif, réalisé à date, R/O, reste, moyennes journalières (jours calendaires, aujourd'hui compris).
+   Si une partie seulement des mois a des objectifs, seuls ces mois sont comparés (sinon le R/O serait faussé). */
+function goalReport(id, months, t) {
+  t = t || now(); var set = months.filter(function (m) { return goalOf(id, m); }), use = set.length ? set : months, days = 0, done = 0;
+  var o = { visites: 0, nouveaux: 0, qty: {}, packs: 0, ca: 0 }, r = { visites: 0, nouveaux: 0, qty: {}, packs: 0, ca: 0 };
+  var add = function (x, y) { ['visites', 'nouveaux', 'ca'].forEach(function (k) { x[k] += y[k]; }); Object.keys(y.qty).forEach(function (k) { x.qty[k] = (x.qty[k] || 0) + y.qty[k]; x.packs += y.qty[k]; }); };
+  use.forEach(function (m) { var p = ymRange(m); days += (p[1] - p[0]) / DAY; done += Math.max(0, Math.min((p[1] - p[0]) / DAY, Math.ceil((t - p[0]) / DAY))); if (goalOf(id, m)) add(o, goalOf(id, m)); add(r, goalReal(id, p[0], p[1])); });
+  var row = function (k, label, obj, real, unit) { return { k: k, label: label, unit: unit, obj: obj, real: real, ro: obj ? pct(real, obj) : null, left: Math.max(0, obj - real), objDay: obj / days, realDay: done ? real / done : 0 }; };
+  return { fixed: set.length, months: months.length, days: days, done: done, rows: [row('visites', 'Visites terrain', o.visites, r.visites, ''), row('nouveaux', 'Nouveaux PDV', o.nouveaux, r.nouveaux, ''), row('ca', 'Chiffre d’affaires', o.ca, r.ca, 'F'), row('packs', 'Ventes, tous produits', o.packs, r.packs, 'pk')]
+    .concat(PRODUCTS.map(function (p) { return row('q:' + p.sku, p.short, o.qty[p.sku] || 0, r.qty[p.sku] || 0, 'pk'); })) };
+}
 /* exécution d'une commande : droits + règles ; l'appelant gère la persistance (et le retour arrière côté serveur) */
 function runCommand(cmd, payload, actor) {
   var f = CMD[cmd]; must(f, 'Opération inconnue : ' + cmd);
@@ -1157,7 +1213,7 @@ function viewParts(st, a, light) {
     R.colls.losses = { f: function (l) { return L(l.loc); } };
     R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
     R.colls.notifs = { f: function (n) { return NK(n.to); } };
-    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || O(k) || U(k)) v.targets[k] = st.targets[k]; });
+    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || (O(k) && a.role !== 'pdv' && a.role !== 'cdi' && k !== myPartner)) v.targets[k] = st.targets[k]; }); // ni les objectifs du commercial BBL, ni ceux du partenaire de rattachement
     R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
     if (a.role === 'commercial') { // « Mes distributeurs / partenaires » (consultation) : nom du portefeuille et des gestionnaires de chaque structure supervisée
       var pfs = {}; if ((user(a.ref) || {}).pf) pfs[user(a.ref).pf] = 1; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
@@ -1530,9 +1586,9 @@ function reportData(spec, ctx) {
   var commUnpaid = S.comm.filter(function (c) { return orgSet[c.ben] && c.state !== 'réglée'; }).reduce(function (a, c) { return a + c.amount; }, 0);
   // objectif prorata de la période (objectifs CA : 30 jours pour les structures, mensuel pour les commerciaux)
   var days = len / DAY; var tgt = null;
-  if (kind === 'partner' || kind === 'distributor') { var tt = S.targets[spec.scope.id]; if (tt && tt.ca) tgt = tt.ca * days / 30; }
-  else if (kind === 'portfolio') { var s1 = sc.orgIds.reduce(function (a, o) { return a + ((S.targets[o] || {}).ca || 0); }, 0); if (s1) tgt = s1 * days / 30; }
-  else if (kind === 'national' || kind === 'zone') { var cs = kind === 'zone' ? S.users.filter(function (u) { return u.role === 'COM' && u.city === spec.scope.id; }) : COMS(); var s0 = cs.reduce(function (a, u) { return a + ((S.targets[u.id] || {}).ca || 0); }, 0); if (s0) tgt = s0 * days / 30; }
+  if (kind === 'partner' || kind === 'distributor') { tgt = caGoal(spec.scope.id, from, to) || null; }
+  else if (kind === 'portfolio') { var s1 = sc.orgIds.reduce(function (a, o) { return a + caGoal(o, from, to); }, 0); if (s1) tgt = s1; }
+  else if (kind === 'national' || kind === 'zone') { var cs = kind === 'zone' ? S.users.filter(function (u) { return u.role === 'COM' && u.city === spec.scope.id; }) : COMS(); var s0 = cs.reduce(function (a, u) { return a + caGoal(u.id, from, to); }, 0); if (s0) tgt = s0; }
   var visits = S.visits.filter(function (v) { return inP(visitStart(v), from, to) && sc.visit(v); });
   var vSale = visits.filter(function (v) { return v.sale || ['Vente réalisée', 'Commande prise'].indexOf(v.result) >= 0; }).length;
   var uniq = {}; visits.forEach(function (v) { uniq[v.pdv] = 1; });
@@ -1819,7 +1875,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
