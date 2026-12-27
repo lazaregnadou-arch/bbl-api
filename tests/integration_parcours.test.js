@@ -56,10 +56,10 @@ const ctx = {};
 test('chaîne métier complète à travers l’API, chaque étape par le bon profil', async () => {
   const dcm = await new Client().login('admin'), d2 = await new Client().login('gbeke'), d1 = await new Client().login('adjame');
 
-  // 1. approvisionnement Dépôt BBL → Gbêkê Distribution : demande, approbation, expédition par le DCM
+  // 1. approvisionnement Dépôt BBL → Gbêkê Distribution : demande et approbation par le DCM (remise directe : débit à la confirmation du destinataire)
   const req = await dcm.must('mvRequest', { from: 'dir', to: 'org:d2', lines: [{ sku: SKU, units: 240 }] });
   await d2.refused('mvApprove', { id: req.id }, /autoris/); // un distributeur n’approuve pas
-  await dcm.must('mvApprove', { id: req.id }); await dcm.must('mvShip', { id: req.id });
+  await dcm.must('mvApprove', { id: req.id }); await dcm.refused('mvShip', { id: req.id }, /Remise directe/);
   // 2. réception et comptage par le distributeur (lui seul)
   await d1.refused('mvReceive', { id: req.id, got: [240] }, /destinataire/); // un autre distributeur ne réceptionne pas
   const before = (await d2.state()).stock['org:d2'][SKU] || 0;

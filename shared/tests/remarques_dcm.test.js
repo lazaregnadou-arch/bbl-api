@@ -92,28 +92,29 @@ test('R9 — gestionnaire : voit le stock de ses structures ET des commerciaux q
 test('R9b — circuit du stock : Dépôt BBL → gestionnaire → commerciaux, distributeurs et partenaires (elle valide, pas le DCM)', () => {
   const G1 = { role: 'gest', ref: 'g1', name: 'Aminata' }, D1 = { role: 'distributeur', ref: 'd1' }, SKU = 'BBL-TRB', U = 240;
   S.stock.dir = { [SKU]: U * 10 };
-  // 1. la gestionnaire demande au Dépôt BBL : c'est le DCM qui valide et expédie, elle réceptionne
+  // 1. la gestionnaire demande au Dépôt BBL : le DCM (ou la gestionnaire senior) valide, elle confirme la réception
   let r = run('mvRequest', { type: 'Approvisionnement', to: 'gst:g1', lines: [{ sku: SKU, units: U * 3 }] }, G1);
   let m = S.moves.find(x => x.id === r.id); assert.equal(m.from, 'dir');
   assert.throws(() => run('mvApprove', { id: m.id }, G1), /votre propre stock/);
-  run('mvApprove', { id: m.id }, M); run('mvShip', { id: m.id }, M); run('mvReceive', { id: m.id, got: [U * 3] }, G1);
+  run('mvApprove', { id: m.id }, M); run('mvReceive', { id: m.id, got: [U * 3] }, G1);
   assert.equal(S.stock['gst:g1'][SKU], U * 3);
   // 2. le commercial demande : la demande part vers SA gestionnaire, même si l'écran envoie encore « dépôt BBL »
   r = run('mvRequest', { type: 'Approvisionnement', from: 'dir', to: 'com:com1', lines: [{ sku: SKU, units: U }] }, C1);
   m = S.moves.find(x => x.id === r.id); assert.equal(m.from, 'gst:g1'); assert.match(r.msg, /votre gestionnaire/);
   assert.ok(S.notifs.some(n => n.to === 'g1' && /valider/.test(n.title)), 'la gestionnaire est prévenue');
   assert.throws(() => run('mvApprove', { id: m.id }, { role: 'gest', ref: 'g2' }), /votre propre stock/, 'une autre gestionnaire ne valide pas');
-  run('mvApprove', { id: m.id }, G1); m = S.moves.find(x => x.id === r.id); assert.equal(m.validator, 'Aminata'); run('mvShip', { id: m.id }, G1); run('mvReceive', { id: m.id, got: [U] }, C1);
+  run('mvApprove', { id: m.id }, G1); m = S.moves.find(x => x.id === r.id); assert.equal(m.validator, 'Aminata'); run('mvReceive', { id: m.id, got: [U] }, C1);
   assert.equal(S.stock['com:com1'][SKU], U); assert.equal(S.stock['gst:g1'][SKU], U * 2);
   // 3. elle approvisionne directement une structure de son portefeuille (réservé tout de suite), jamais hors portefeuille
   r = run('mvRequest', { from: 'gst:g1', to: 'org:d1', lines: [{ sku: SKU, units: U }] }, G1); m = S.moves.find(x => x.id === r.id);
-  assert.equal(m.status, 'approuvé'); run('mvShip', { id: m.id }, G1); run('mvReceive', { id: m.id, got: [U] }, D1); assert.equal(S.stock['org:d1'][SKU], U);
+  assert.equal(m.status, 'approuvé'); run('mvReceive', { id: m.id, got: [U] }, D1); assert.equal(S.stock['org:d1'][SKU], U);
   assert.throws(() => run('mvRequest', { from: 'gst:g1', to: 'org:d2', lines: [{ sku: SKU, units: 24 }] }, G1), /pas dans votre portefeuille/);
   assert.throws(() => run('mvRequest', { from: 'gst:g1', to: 'com:com2', lines: [{ sku: SKU, units: 24 }] }, G1), /pas dans votre portefeuille/);
   assert.throws(() => run('mvRequest', { from: 'gst:g1', to: 'org:d1', lines: [{ sku: SKU, units: U * 5 }] }, G1), /insuffisant/);
-  // 4. le reste reste fermé : finances, contrats ; la Gestionnaire Senior reste en consultation
+  // 4. le reste reste fermé : finances, contrats ; la Gestionnaire Senior ne tient que le stock du Dépôt BBL
   assert.throws(() => run('commValidate', { org: 'd1' }, G1), /consultation/);
-  assert.throws(() => run('mvRequest', { type: 'Approvisionnement', to: 'gst:g1', lines: [{ sku: SKU, units: 24 }] }, { role: 'gsenior', ref: 'gs1' }), /consultation/);
+  assert.throws(() => run('mvRequest', { type: 'Approvisionnement', to: 'gst:g1', lines: [{ sku: SKU, units: 24 }] }, { role: 'gsenior', ref: 'gs1' }), /propre stock/);
+  assert.throws(() => run('commValidate', { org: 'd1' }, { role: 'gsenior', ref: 'gs1' }), /consultation/);
   // 5. sa vue : son stock, ses mouvements ; le commercial voit qui l'approvisionne
   const v = E.viewFor(S, G1); assert.ok(v.stock['gst:g1'] && v.moves.some(x => x.from === 'gst:g1'));
   assert.deepEqual(E.suppliersOf('com:com1'), ['gst:g1']); assert.deepEqual(E.suppliersOf('org:d2'), ['gst:g2']);

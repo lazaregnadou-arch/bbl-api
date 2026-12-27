@@ -15,7 +15,7 @@ function fixture(packs) {
 }
 const L = packs => [{ sku: X.sku, packs }], dem = i => S.orders[i || 0], left = i => (dem(i).lines[0] || { units: 0 }).units / X.upp;
 const visit = extra => run('visitFinish', Object.assign({ pdv: 'pdv1', photo: true, result: 'Demande en attente de stock', vis: { has: 'non', deployed: 'non' } }, extra), C1);
-const refill = packs => { const id = run('mvRequest', { from: 'dir', to: 'org:d1', lines: [{ sku: X.sku, units: packs * X.upp }] }, M).id; run('mvApprove', { id }, M); run('mvShip', { id }, M); run('mvReceive', { id, got: [packs * X.upp] }, D1); };
+const refill = packs => { const id = run('mvRequest', { from: 'dir', to: 'org:d1', lines: [{ sku: X.sku, units: packs * X.upp }] }, M).id; run('mvApprove', { id }, M); run('mvReceive', { id, got: [packs * X.upp] }, D1); };
 const clean = () => assert.deepEqual(E.integrityCheck(), []);
 
 test('visite, stock à 0 : 500 paquets gardés, aucune vente, aucun stock touché', () => {

@@ -141,13 +141,40 @@ function audit(what) { if (SEEDING) return; S.audit.unshift({ ts: now(), who: wh
 function newMove(o) {
   var t = o.ts || now();
   var m = { id: ref('MVT'), ts: t, type: o.type || (kindOf(o.from) + ' → ' + kindOf(o.to)), from: o.from, to: o.to, lines: o.lines, by: o.by || who(), urgent: !!o.urgent,
-    status: 'en attente', price: o.price || null, sale: o.sale || null, def: o.def || null, order: o.order || null, noStock: !!o.noStock, note: o.note || '', docRef: o.docRef || '',
+    status: 'en attente', price: o.price || null, sale: o.sale || null, def: o.def || null, order: o.order || null, noStock: !!o.noStock, note: o.note || '', docRef: o.docRef || '', byKey: ACTOR ? notifKeysOf(ACTOR)[0] : null,
     hist: [{ ts: t, who: o.by || who(), what: 'Demande créée' }] };
   S.moves.push(m);
   // un envoi depuis le stock d'une gestionnaire est validé par elle (pas par le DCM)
-  notify(o.from && o.from.indexOf('gst:') === 0 && o.type !== T_ADJ ? o.from.slice(4) : 'mgr', 'Nouveau mouvement à valider', m.type + ' · ' + m.id + (m.urgent ? ' · URGENT' : ''));
+  // une entrée en stock est validée par le DG ou le DCM ; une demande au Dépôt BBL par la gestionnaire senior (ou le DCM) ; un envoi décidé par l'expéditrice n'a personne à prévenir ici
+  (o.decided ? [] : m.type === T_ENTRY ? ['mgr', 'dg'] : m.type === T_ADJ ? ['mgr'] : o.from && o.from.indexOf('gst:') === 0 ? [o.from.slice(4)] : o.from === 'dir' ? ['mgr', 'gsenior'] : ['mgr'])
+    .forEach(function (k) { notify(k, m.type === T_ENTRY ? 'Entrée de stock à valider' : 'Nouveau mouvement à valider', m.type + ' · ' + m.id + (m.urgent ? ' · URGENT' : '')); });
   audit('Demande de mouvement ' + m.id + ' (' + m.type + ')');
   return m;
+}
+/* remise directe (circuit du 27/12/2026) : Dépôt BBL → gestionnaire → commerciaux, partenaires, distributeurs.
+   Une fois l'envoi décidé, le stock est réservé chez l'expéditrice ; il n'est débité (et le destinataire crédité) qu'à la
+   confirmation de la réception physique. Le destinataire confirme la totalité ou rejette avec un motif : jamais d'écart. */
+function isHand(m) { if (m.sale || m.def || m.order || m.type === T_ADJ) return false; var g = m.from.indexOf('gst:') === 0;
+  return (g && m.to === 'dir') || ((g || m.from === 'dir') && /^(gst|com|org):/.test(m.to)); }
+var handWait = function (m) { return !!m.hand && m.status === 'approuvé'; };
+/* personnes à prévenir pour un stock ; le Dépôt BBL est suivi par le DCM et par la gestionnaire senior */
+function notifyLoc(loc, title, body, skip) { (loc === 'dir' ? ['mgr', 'gsenior'] : [notifKey(loc)]).forEach(function (k) { if (k !== skip) notify(k, title, body); }); }
+var linesText = function (m) { return m.lines.map(function (l) { return P(l.sku).short + ' ' + packs(l.units, l.sku); }).join(', '); };
+var actorKey1 = function () { return ACTOR ? notifKeysOf(ACTOR)[0] : null; };
+function unreserve(m) { m.lines.forEach(function (l) { bucket('res', m.from, l.sku, -l.units, m.id, 'Fin de réservation'); }); }
+function confirmHand(m) {
+  must(handWait(m), 'Ce mouvement n’attend plus de confirmation (statut : ' + m.status + ').');
+  m.lines.forEach(function (l) { must((stockOf(m.from)[l.sku] || 0) >= l.units, 'Stock physique insuffisant chez l’expéditeur pour ' + P(l.sku).short + '.'); });
+  m.lines.forEach(function (l) { addStock(m.from, l.sku, -l.units, m.id, 'Remise confirmée'); }); unreserve(m);
+  m.status = 'en transit'; m.shipTs = now(); receiveMove(m, m.lines.map(function (l) { return l.units; }));
+  notifyLoc(m.from, 'Réception confirmée', m.id + ' · ' + locName(m.to) + ' · ' + linesText(m), actorKey1());
+}
+/* fin d'une remise non confirmée : rejet par le destinataire ou annulation par l'expéditrice ; le stock redevient disponible */
+function dropHand(m, reason, cancelled) {
+  must(handWait(m), 'Ce mouvement n’attend plus de confirmation (statut : ' + m.status + ').'); must(str(reason), 'Le motif est obligatoire.');
+  unreserve(m); m.status = cancelled ? 'annulé' : 'refusé'; m.reason = str(reason, 300); m.hist.push({ ts: now(), who: who(), what: (cancelled ? 'Envoi annulé : ' : 'Réception rejetée : ') + m.reason });
+  notifyLoc(cancelled ? m.to : m.from, cancelled ? 'Envoi annulé' : 'Réception rejetée', m.id + ' · ' + (cancelled ? '' : locName(m.to) + ' · ') + 'motif : ' + m.reason, actorKey1());
+  audit('Mouvement ' + m.id + (cancelled ? ' annulé avant réception : ' : ' rejeté à la réception : ') + m.reason);
 }
 function checkLines(lines, allowZero) {
   must(Array.isArray(lines) && lines.length, 'Saisissez au moins une quantité.');
@@ -173,7 +200,7 @@ function requestMove(o) {
 }
 function approveMove(m, how) {
   must(m && m.status === 'en attente', 'Ce mouvement n’est plus en attente (statut : ' + (m ? m.status : '?') + '). Rafraîchissez l’écran.');
-  var mg = ACTOR && (ACTOR.role === 'manager' || ACTOR.role === 'gest') ? (ACTOR.name || (ACTOR.role === 'gest' ? uname(ACTOR.ref) : MGR_NAME)) : MGR_NAME;
+  var mg = ACTOR && ['manager', 'gest', 'gsenior', 'dg'].indexOf(ACTOR.role) >= 0 ? (ACTOR.name || (ACTOR.role === 'gest' ? uname(ACTOR.ref) : MGR_NAME)) : MGR_NAME;
   if (m.type === T_ADJ) {
     m.lines.forEach(function (l) { var cur = stockOf(m.from)[l.sku] || 0, res = qOf('res', m.from, l.sku);
       must(l.counted >= res, P(l.sku).short + ' : quantité comptée (' + packs(l.counted, l.sku) + ') inférieure au stock réservé (' + packs(res, l.sku) + '). Traitez d’abord les mouvements réservés.'); l.applied = l.counted - cur; });
@@ -184,7 +211,11 @@ function approveMove(m, how) {
     m.lines.forEach(function (l) { bucket('quar', m.from, l.sku, -l.units, m.id, m.type, true); });
     m.status = 'clôturé'; m.appTs = now(); m.validator = mg; m.hist.push({ ts: now(), who: mg, what: how || 'Approuvé' }, { ts: now(), who: mg, what: m.type === T_DESTR ? 'Destruction constatée (procès-verbal)' : 'Quantité sortie du stock (perte)' });
   } else if (m.from === 'ext') {
-    m.status = 'en transit'; m.appTs = now(); m.shipTs = now(); m.validator = mg; m.hist.push({ ts: now(), who: mg, what: (how || 'Approuvé') + ' · en attente de réception et de comptage au dépôt' });
+    // entrée validée par le DG ou le DCM : le Dépôt BBL (compte de la gestionnaire senior) est crédité tout de suite
+    m.status = 'en transit'; m.appTs = now(); m.shipTs = now(); m.validator = mg; m.hist.push({ ts: now(), who: mg, what: how || 'Validé' });
+    receiveMove(m, m.lines.map(function (l) { return l.units; }));
+    ['mgr', 'gsenior'].forEach(function (k) { if (k !== actorKey1()) notify(k, 'Entrée de stock validée', m.id + ' · ' + linesText(m) + ' · par ' + mg); });
+    audit('Entrée ' + m.id + ' validée : stock du dépôt crédité'); return;
   } else if (m.type === T_DEFOUT) {
     m.lines.forEach(function (l) { must(qOf('quar', m.from, l.sku) >= l.units, 'Quantité en quarantaine insuffisante pour ' + P(l.sku).short + '.'); });
     m.status = 'approuvé'; m.appTs = now(); m.validator = mg; m.hist.push({ ts: now(), who: mg, what: how || 'Approuvé' });
@@ -194,6 +225,8 @@ function approveMove(m, how) {
       must(free >= l.units, 'Approbation impossible : stock libre insuffisant pour ' + P(l.sku).short + ' chez ' + locName(m.from) + ' (' + packs(Math.max(0, free), l.sku) + ' libres).'); });
     m.lines.forEach(function (l) { bucket('res', m.from, l.sku, l.units, m.id, 'Réservation (approbation)'); });
     m.status = 'approuvé'; m.appTs = now(); m.validator = mg; m.hist.push({ ts: now(), who: mg, what: how || 'Approuvé' });
+    if (isHand(m)) { m.hand = true; m.hist.push({ ts: now(), who: 'Système', what: 'Stock réservé — en attente de confirmation de la réception physique par ' + locName(m.to) });
+      notifyLoc(m.to, 'Stock à réceptionner', m.id + ' · ' + locName(m.from) + ' · ' + linesText(m)); audit('Mouvement ' + m.id + ' approuvé'); return; }
   }
   if (m.sale) { var s = saleById(m.sale); if (s) s.deliv = m.status === 'approuvé' ? 'approuvée, à expédier' : s.deliv; }
   notify(notifKey(m.from), 'Mouvement approuvé', m.id + ' · ' + m.type);
@@ -208,10 +241,11 @@ function refuseMove(m, reason, cancelled) {
     if (od && od.demand) { reopenDemand(od, m); od = null; }
     if (od) { od.status = 'livraison refusée'; notify(od.pdv, 'Livraison refusée', od.id + ' · ' + m.reason); } }
   if (m.def) { var d = S.defects.find(function (x) { return x.id === m.def; }); if (d) d.hist.push({ ts: now(), what: 'Mouvement ' + m.id + ' refusé' }); }
-  notify(notifKey(m.from), cancelled ? 'Mouvement annulé' : 'Mouvement refusé', m.id + ' · motif : ' + m.reason);
+  [notifKey(m.from), m.byKey].forEach(function (k, i, L) { if (k && L.indexOf(k) === i) notify(k, cancelled ? 'Mouvement annulé' : 'Mouvement refusé', m.id + ' · motif : ' + m.reason); }); // l'expéditeur et le demandeur
   audit('Mouvement ' + m.id + (cancelled ? ' annulé : ' : ' refusé : ') + m.reason);
 }
 function shipMove(m) {
+  must(!m || !m.hand, 'Remise directe : le destinataire confirme la réception, il n’y a rien à expédier. Mettez l’application à jour.');
   must(m && m.status === 'approuvé', 'Expédition impossible : le mouvement doit être approuvé et non encore expédié (statut : ' + (m ? m.status : '?') + ').');
   var fromQ = m.type === T_DEFOUT;
   m.lines.forEach(function (l) { if (fromQ) must(qOf('quar', m.from, l.sku) >= l.units, 'Quarantaine insuffisante : ' + P(l.sku).short);
@@ -514,7 +548,7 @@ function computeAlerts() {
   var pv = S.versements.filter(function (v) { return v.status === 'à confirmer'; }); if (pv.length) out.push({ kind: 'Versements à confirmer', who: pv.length + ' versement(s) · ' + fmt(pv.reduce(function (a, v) { return a + v.amount; }, 0)), notify: 'Manager', prio: 'P2', go: 'mgr:fin' });
   var rv = S.recouv.filter(function (r) { return r.status === 'à confirmer'; }); if (rv.length) out.push({ kind: 'Recouvrements à confirmer', who: rv.length + ' recouvrement(s) · ' + fmt(rv.reduce(function (a, r) { return a + r.amount; }, 0)), notify: 'Manager', prio: 'P2', go: 'mgr:fin' });
   S.moves.filter(function (m) { return m.status === 'litige'; }).forEach(function (m) { out.push({ kind: 'Écart de quantité', who: m.id + ' · ' + locName(m.to), notify: 'Manager', prio: 'P1', go: 'mgr:val' }); });
-  S.moves.filter(function (m) { return m.status === 'en transit' && t - m.shipTs > 24 * HOUR; }).forEach(function (m) { out.push({ kind: 'Livraison en attente de réception', who: m.id + ' · ' + locName(m.to), notify: 'Destinataire', prio: 'P2', go: 'mgr:val' }); });
+  S.moves.filter(function (m) { return (m.status === 'en transit' && t - m.shipTs > 24 * HOUR) || (handWait(m) && t - m.appTs > 24 * HOUR); }).forEach(function (m) { out.push({ kind: 'Livraison en attente de réception', who: m.id + ' · ' + locName(m.to), notify: 'Destinataire', prio: 'P2', go: 'mgr:val' }); });
   S.moves.filter(function (m) { return m.status === 'refusé' && t - m.ts < 3 * DAY; }).forEach(function (m) { out.push({ kind: 'Mouvement refusé', who: m.id + ' · ' + m.reason, notify: 'Demandeur', prio: 'P3' }); });
   S.defects.filter(function (d) { return d.status === 'en quarantaine'; }).forEach(function (d) { out.push({ kind: 'Déclaration de produit défectueux', who: P(d.sku).short + ' · ' + locName(d.loc), notify: 'Manager', prio: 'P2', go: 'mgr:def' }); });
   S.alerts.filter(function (a) { return a.status !== 'résolue'; }).forEach(function (a) { out.push({ kind: a.kind, who: locName(a.target) + ' · ' + P(a.sku).short + ' · ' + dt(a.ts), notify: 'Commercial + fournisseur', prio: a.prio, alertId: a.id }); });
@@ -697,14 +731,14 @@ function seedV5(t) {
 
 /* ============ Droits par profil ============ */
 /* acteur : { role: manager | commercial | distributeur | partenaire | pdv | cdi, ref: identifiant métier, name } */
-function actorLoc(a) { if (!a) return null; if (a.role === 'manager') return 'dir'; if (a.role === 'commercial') return 'com:' + a.ref; if (a.role === 'gest') return 'gst:' + a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return 'org:' + a.ref;
+function actorLoc(a) { if (!a) return null; if (a.role === 'manager' || a.role === 'gsenior') return 'dir'; if (a.role === 'commercial') return 'com:' + a.ref; if (a.role === 'gest') return 'gst:' + a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return 'org:' + a.ref;
   if (a.role === 'cdi') { var u = user(a.ref); return u ? 'org:' + u.org : null; } if (a.role === 'pdv') return a.ref; return null; }
 var NATIONAL_NAMES = { dg: 'Directeur Général', daf: 'DAF', rcom: 'Directrice Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', system: 'Système (planificateur)' };
 function actorName(a) { if (!a) return 'Système'; if (a.role === 'manager') return a.name || MGR_NAME; if (NATIONAL_NAMES[a.role]) return (user(a.ref) || {}).name || NATIONAL_NAMES[a.role]; if (a.role === 'commercial' || a.role === 'cdi') return uname(a.ref) + (a.role === 'cdi' ? ' (commercial interne)' : '');
   if (a.role === 'pdv') return ((pdv(a.ref) || {}).name || a.ref) + ' (PDV)'; return (org(a.ref) || {}).name || a.ref; }
 function needRole(a, roles) { must(a && roles.indexOf(a.role) >= 0, 'Action non autorisée pour votre profil.'); }
 var isMgr = function (a) { return a && a.role === 'manager'; };
-/* un acteur peut agir sur un emplacement de stock s'il en est le détenteur (le manager agit pour le dépôt) */
+/* un acteur peut agir sur un emplacement de stock s'il en est le détenteur (le manager et la gestionnaire senior agissent pour le dépôt) */
 function ownsLoc(a, loc) { return actorLoc(a) === loc && a.role !== 'cdi'; }
 function orgOfActor(a) { if (a.role === 'distributeur' || a.role === 'partenaire') return org(a.ref); if (a.role === 'cdi') { var u = user(a.ref); return u ? org(u.org) : null; } return null; }
 
@@ -713,16 +747,20 @@ var intOf = function (v) { var n = Math.round(Number(String(v == null ? '' : v).
 var str = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); };
 var mv = function (id) { var m = S.moves.find(function (x) { return x.id === id; }); must(m, 'Mouvement introuvable (il a peut-être été modifié par un autre utilisateur).'); return m; };
 
+/* qui décide d'un mouvement en attente : DCM (tout), DG (entrées en stock), gestionnaire et gestionnaire senior (sorties de leur stock) */
+var MV_DECIDE = ['manager', 'gest', 'gsenior', 'dg'];
+function canDecide(a, m) { return a.role === 'manager' || (a.role === 'dg' ? m.type === T_ENTRY : (a.role === 'gest' || a.role === 'gsenior') && m.from === actorLoc(a) && m.type !== T_ADJ); }
+function mustDecide(a, m, msg) { must(canDecide(a, m), a.role === 'gest' ? msg : 'Action non autorisée pour votre profil : ' + (a.role === 'dg' ? 'le DG valide les entrées en stock.' : m.type === T_ENTRY ? 'une entrée en stock est validée par le DG ou le DCM.' : 'vous ne traitez que les sorties du Dépôt BBL.')); }
 var CMD = {
   /* ----- mouvements ----- */
   mvRequest: function (p, a) {
     var from = p.from, to = p.to, type = p.type;
-    if (type === T_ENTRY) { needRole(a, ['manager']); from = 'ext'; to = 'dir'; must(str(p.docRef), 'Référence du bon de livraison / bon de production obligatoire.'); }
+    if (type === T_ENTRY) { needRole(a, ['manager', 'gsenior']); from = 'ext'; to = 'dir'; must(str(p.docRef), 'Référence du bon de livraison / bon de production obligatoire.'); }
     else if (type === 'Approvisionnement') { /* avant le contrôle « depuis le dépôt » : l'expéditeur est fixé ici par le moteur, jamais par l'écran */
       must(ownsLoc(a, to) || isMgr(a), 'Vous ne pouvez demander un approvisionnement que pour votre propre stock.');
       // circuit : Dépôt BBL → gestionnaire → commerciaux, distributeurs et partenaires de son portefeuille
       var sup = suppliersOf(to); if (!sup.length) from = 'dir'; else { if (sup.indexOf(from) < 0) from = sup[0]; } type = null; }
-    else if (from === 'dir') needRole(a, ['manager']);
+    else if (from === 'dir') { needRole(a, ['manager', 'gsenior']); must(a.role !== 'gsenior' || type === T_ADJ || /^gst:/.test(to || ''), 'La gestionnaire senior approvisionne les comptes gestionnaires.'); }
     else must(ownsLoc(a, from) || (isMgr(a) && type === T_ADJ), 'Vous ne pouvez demander un mouvement que depuis votre propre stock.');
     if (type === T_ADJ) { to = from; }
     if (type !== T_ADJ && from && from.indexOf('gst:') === 0 && to !== 'dir') must(clientsOf(from).indexOf(to) >= 0, 'Ce destinataire n’est pas dans votre portefeuille.');
@@ -736,15 +774,18 @@ var CMD = {
       must(str(p.note), 'Le motif de l’ajustement est obligatoire.');
     } else lines = (p.lines || []).map(function (l) { return { sku: l.sku, units: intOf(l.units) }; }).filter(function (l) { return l.units; });
     var o = to && to.indexOf('org:') === 0 ? to.slice(4) : null;
-    var m = requestMove({ type: type || (kindOf(from) + ' → ' + kindOf(to)), from: from, to: to, lines: lines, urgent: !!p.urgent, note: str(p.note, 300), docRef: str(p.docRef, 80), noStock: type === T_ADJ,
+    // l'expéditrice qui envoie depuis son propre stock décide elle-même : réservation immédiate, le destinataire confirme la réception
+    var own = (a.role === 'gest' || a.role === 'gsenior') && from === actorLoc(a) && type !== T_ADJ;
+    var m = requestMove({ decided: own, type: type || (kindOf(from) + ' → ' + kindOf(to)), from: from, to: to, lines: lines, urgent: !!p.urgent, note: str(p.note, 300), docRef: str(p.docRef, 80), noStock: type === T_ADJ,
       price: o && type !== T_ADJ && type !== T_RET ? Object.fromEntries(lines.map(function (l) { return [l.sku, cessPrice(o, l.sku)]; })) : null });
-    // la gestionnaire qui envoie depuis son propre stock décide elle-même : réservation immédiate, il lui reste à expédier
-    if (a.role === 'gest' && from === actorLoc(a) && type !== T_ADJ) { approveMove(m, 'Envoi décidé par la gestionnaire'); return { id: m.id, msg: 'Envoi ' + m.id + ' enregistré : stock réservé, il reste à l’expédier' }; }
-    return { id: m.id, msg: 'Demande ' + m.id + ' envoyée — en attente de validation ' + (from.indexOf('gst:') === 0 ? 'de votre gestionnaire (' + uname(from.slice(4)) + ')' : 'du manager BBL') };
+    if (own) { approveMove(m, 'Envoi décidé par ' + (a.role === 'gest' ? 'la gestionnaire' : 'la gestionnaire senior')); return { id: m.id, msg: 'Envoi ' + m.id + ' enregistré : stock réservé, en attente de confirmation par ' + locName(to) }; }
+    return { id: m.id, msg: (type === T_ENTRY ? 'Entrée ' : 'Demande ') + m.id + ' envoyée — en attente de validation ' + (type === T_ENTRY ? 'du DG ou du DCM' : from.indexOf('gst:') === 0 && type !== T_ADJ ? 'de votre gestionnaire (' + uname(from.slice(4)) + ')' : from === 'dir' && type !== T_ADJ ? 'de la gestionnaire senior ou du DCM' : 'du manager BBL') };
   },
-  mvCancel: function (p, a) { var m = mv(p.id); must(isMgr(a) || ownsLoc(a, m.from) || ownsLoc(a, m.to), 'Seul le demandeur peut annuler sa demande.'); refuseMove(m, str(p.reason) || 'Annulée par le demandeur', true); return { msg: 'Demande ' + m.id + ' annulée' }; },
-  mvApprove: function (p, a) { needRole(a, ['manager', 'gest']); var m = mv(p.id); if (a.role === 'gest') must(m.from === actorLoc(a) && m.type !== T_ADJ, 'Vous ne validez que les envois depuis votre propre stock.'); approveMove(m); return { msg: m.id + ' approuvé' + (m.status === 'approuvé' ? ' : stock réservé, l’expéditeur peut préparer l’envoi' : m.status === 'en transit' ? ' : à réceptionner au dépôt' : ' et appliqué') }; },
-  mvRefuse: function (p, a) { needRole(a, ['manager', 'gest']); var m = mv(p.id); if (a.role === 'gest') must(m.from === actorLoc(a) && m.type !== T_ADJ, 'Vous ne traitez que les demandes adressées à votre stock.'); refuseMove(m, str(p.reason, 300)); return { msg: 'Mouvement refusé — le demandeur est notifié' }; },
+  mvCancel: function (p, a) { var m = mv(p.id); must(isMgr(a) || ownsLoc(a, m.from) || ownsLoc(a, m.to), 'Seul le demandeur peut annuler sa demande.');
+    if (handWait(m)) { must(isMgr(a) || ownsLoc(a, m.from), 'Seul l’expéditeur peut annuler cet envoi : rejetez la réception.'); dropHand(m, str(p.reason) || 'Annulé par l’expéditeur', true); return { msg: 'Envoi ' + m.id + ' annulé : stock de nouveau disponible' }; }
+    refuseMove(m, str(p.reason) || 'Annulée par le demandeur', true); return { msg: 'Demande ' + m.id + ' annulée' }; },
+  mvApprove: function (p, a) { needRole(a, MV_DECIDE); var m = mv(p.id); mustDecide(a, m, 'Vous ne validez que les envois depuis votre propre stock.'); approveMove(m); return { msg: m.id + (m.type === T_ENTRY ? ' validé : stock crédité' : ' approuvé') + (m.type === T_ENTRY ? '' : m.hand ? ' : stock réservé, le destinataire doit confirmer la réception' : m.status === 'approuvé' ? ' : stock réservé, l’expéditeur peut préparer l’envoi' : m.status === 'en transit' ? ' : à réceptionner au dépôt' : ' et appliqué') }; },
+  mvRefuse: function (p, a) { needRole(a, MV_DECIDE); var m = mv(p.id); mustDecide(a, m, 'Vous ne traitez que les demandes adressées à votre stock.'); refuseMove(m, str(p.reason, 300)); return { msg: 'Mouvement refusé — le demandeur est notifié' }; },
   mvBatch: function (p, a) { needRole(a, ['manager']); var ok = 0, ko = [];
     (p.ids || []).forEach(function (id) { var m = S.moves.find(function (x) { return x.id === id; }); if (!m) return;
       // retour arrière d'un mouvement bloqué : point de reprise du serveur (sans copie de l'état) ou, dans le navigateur, copie JSON
@@ -753,7 +794,12 @@ var CMD = {
         if (TXHOOK) TXHOOK.rollbackTo(sp); else { var keep = JSON.parse(snap); Object.keys(keep).forEach(function (k) { S[k] = keep[k]; }); bindState(S); } ko.push(id + ' : ' + e.message); } });
     return { msg: ok + ' mouvement(s) approuvé(s)' + (ko.length ? ' · ' + ko.length + ' bloqué(s) : ' + ko.join(' | ') : ''), ko: ko }; },
   mvShip: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.from) || (isMgr(a) && m.from === 'dir'), 'Seul le détenteur du stock expéditeur peut expédier.'); shipMove(m); return { msg: m.id + ' expédié : stock débité, marchandise en transit' }; },
+  /* remise directe : le destinataire rejette la réception physique (motif obligatoire), l'expéditrice reprend l'envoi */
+  mvDecline: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.to), 'Seul le destinataire peut rejeter la réception.'); dropHand(m, p.reason, false); return { msg: 'Réception rejetée : ' + locName(m.from) + ' est prévenu, aucun stock n’a changé de compte' }; },
   mvReceive: function (p, a) { var m = mv(p.id);
+    if (m.hand && m.status !== 'en transit') { must(ownsLoc(a, m.to), 'Seul le destinataire peut confirmer la réception.');
+      must(p.got === undefined || (Array.isArray(p.got) && p.got.length === m.lines.length && p.got.every(function (g, i) { return intOf(g) === m.lines[i].units; })), 'La quantité reçue est différente de la quantité envoyée : rejetez la réception, l’expéditeur refera l’envoi.');
+      confirmHand(m); resolveAlerts(m.to, m.lines.map(function (l) { return l.sku; }), 'réception'); return { msg: 'Réception confirmée : ' + linesText(m) + ' ajouté(s) à votre stock' }; }
     var okRole = ownsLoc(a, m.to) || (isMgr(a) && m.to === 'dir') || (isPdvLoc(m.to) && !(pdv(m.to) || {}).connected && ownsLoc(a, m.from));
     must(okRole, 'Seul le destinataire peut confirmer la réception.');
     var got = (p.got || []).map(intOf); var gap = receiveMove(m, got); resolveAlerts(m.to, m.lines.map(function (l) { return l.sku; }), 'réception');
@@ -1558,9 +1604,11 @@ function reportText(R) {
    - Seul le DCM attribue les portefeuilles (02.03 « DCM seul réaffecte les portefeuilles »).
    ===================================================================================================== */
 /* politique centrale des profils en consultation : REFUS PAR DÉFAUT de toute commande, sauf liste explicite */
-/* Gestionnaire Senior : consultation seule. Gestionnaire : consultation, sauf son propre stock (remarque du 12/12/2026 : c'est elle qui approvisionne
+/* Gestionnaire Senior : consultation nationale, sauf le stock du Dépôt BBL. Gestionnaire : consultation, sauf son propre stock (remarque du 12/12/2026 : c'est elle qui approvisionne
    les commerciaux, distributeurs et partenaires de son portefeuille). Finance, contrats et validations nationales restent fermés. */
-var READ_ONLY_ROLES = { gsenior: { notifRead: 1 }, gest: { notifRead: 1, mvRequest: 1, mvApprove: 1, mvRefuse: 1, mvShip: 1, mvReceive: 1, mvCancel: 1 } };
+/* Depuis le 27/12/2026, la gestionnaire senior tient le Dépôt BBL : elle enregistre les entrées (validées par le DG ou le DCM) et approvisionne les gestionnaires. */
+var STOCK_CMDS = { notifRead: 1, mvRequest: 1, mvApprove: 1, mvRefuse: 1, mvShip: 1, mvReceive: 1, mvDecline: 1, mvCancel: 1 };
+var READ_ONLY_ROLES = { gsenior: Object.assign({}, STOCK_CMDS), gest: Object.assign({}, STOCK_CMDS) };
 /* qui approvisionne qui : la ou les gestionnaires du portefeuille de la structure ; pour un commercial, celles des structures qu'il supervise */
 function suppliersOf(loc) {
   if (!loc) return []; var pfs = [];
@@ -1760,4 +1808,4 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { runComma
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
   upgrade71: upgrade71, SCHEMA: SCHEMA, VIS_PHOTO_MSG: VIS_PHOTO_MSG, vsGet: vsGet, visKpis: visKpis, visOrderProposal: visOrderProposal, pdvVisState: pdvVisState, hoursOf: hoursOf, hoursTable: hoursTable, periodRange: periodRange, hhmm: hhmm,
-  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, suppliersOf: suppliersOf, clientsOf: clientsOf, comsOfPf: comsOfPf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };
+  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, canDecide: canDecide, suppliersOf: suppliersOf, clientsOf: clientsOf, comsOfPf: comsOfPf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };

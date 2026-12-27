@@ -59,7 +59,7 @@ test('suivi : l’état reconstruit depuis les seuls changements est identique (
       else if (r < .28) { const o = pick(orgs); const p = pick(S().pdvs.filter(x => x.org === o)); H.run('sale', { pdv: p.id, lines: [{ sku: pick(skus), packs: 1 + Math.floor(rnd() * 6), price: 9000 }] }, actorOf('org:' + o), chk); }
       else if (r < .40) { const m = pick(S().moves.filter(x => x.status === 'en attente')); if (m) (rnd() < .8 ? H.run('mvApprove', { id: m.id }, MGR, chk) : H.run('mvRefuse', { id: m.id, reason: 'test' }, MGR, chk)); }
       else if (r < .44) { const ids = S().moves.filter(x => x.status === 'en attente').slice(0, 6).map(x => x.id); if (ids.length) H.run('mvBatch', { ids }, MGR, chk); }
-      else if (r < .55) { const m = pick(S().moves.filter(x => x.status === 'approuvé')); if (m) H.run('mvShip', { id: m.id }, m.from === 'dir' ? MGR : actorOf(m.from), chk); }
+      else if (r < .55) { const m = pick(S().moves.filter(x => x.status === 'approuvé')); if (m) m.hand ? H.run(rnd() < .85 ? 'mvReceive' : 'mvDecline', { id: m.id, reason: 'test' }, actorOf(m.to), chk) : H.run('mvShip', { id: m.id }, m.from === 'dir' ? MGR : actorOf(m.from), chk); }
       else if (r < .68) { const m = pick(S().moves.filter(x => x.status === 'en transit')); if (m) { const recv = m.to === 'dir' ? MGR : m.to.startsWith('pdv') && !(S().pdvs.find(p => p.id === m.to) || {}).connected ? actorOf(m.from) : actorOf(m.to);
           H.run('mvReceive', { id: m.id, got: m.lines.map(l => rnd() < .85 ? l.units : Math.max(0, l.units - 24)) }, recv, chk); } }
       else if (r < .72) { const m = pick(S().moves.filter(x => x.status === 'litige')); if (m) H.run('litResolve', { id: m.id, how: rnd() < .5 ? 'perte' : 'retrouvé' }, MGR, chk); }

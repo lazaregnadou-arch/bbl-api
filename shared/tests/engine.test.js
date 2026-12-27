@@ -9,18 +9,17 @@ const run = (c, p, a) => E.runCommand(c, p, a);
 const rejects = (fn, re) => assert.throws(fn, e => e.biz && (!re || re.test(e.message)));
 const ok = () => assert.deepEqual(E.integrityCheck(), []);
 
-test('flux complet dépôt → distributeur : réservation, expédition, réception, pas de double comptage', () => {
+test('flux complet dépôt → distributeur : réservation, débit et crédit à la confirmation du destinataire, pas de double comptage', () => {
   const S = fresh(); const sku = 'BBL-JUS-GIC-330';
   const d0 = S.stock.dir[sku], o0 = S.stock['org:d2'][sku] || 0;
   const r = run('mvRequest', { from: 'dir', to: 'org:d2', lines: [{ sku, units: 240 }] }, MGR);
   assert.equal(E.availRaw('dir', sku), d0 - E.qOf('res', 'dir', sku) - 240 - pendingOther(S, 'dir', sku, r.id));
   run('mvApprove', { id: r.id }, MGR); assert.equal(E.qOf('res', 'dir', sku) >= 240, true);
   rejects(() => run('mvApprove', { id: r.id }, MGR), /plus en attente/);
-  run('mvShip', { id: r.id }, MGR); assert.equal(S.stock.dir[sku], d0 - 240);
-  rejects(() => run('mvShip', { id: r.id }, MGR), /approuvé/);
+  rejects(() => run('mvShip', { id: r.id }, MGR), /Remise directe/); assert.equal(S.stock.dir[sku], d0, 'pas de débit avant la confirmation');
   const D2 = { role: 'distributeur', ref: 'd2' };
-  run('mvReceive', { id: r.id, got: [240] }, D2); assert.equal(S.stock['org:d2'][sku], o0 + 240);
-  rejects(() => run('mvReceive', { id: r.id, got: [240] }, D2), /pas en transit/);
+  run('mvReceive', { id: r.id, got: [240] }, D2); assert.equal(S.stock['org:d2'][sku], o0 + 240); assert.equal(S.stock.dir[sku], d0 - 240);
+  rejects(() => run('mvReceive', { id: r.id, got: [240] }, D2), /plus de confirmation/); // double clic : refusé, rien n'est crédité deux fois
   assert.equal(S.stock['org:d2'][sku], o0 + 240); ok();
 });
 function pendingOther(S, loc, sku, except) { return S.moves.filter(m => m.from === loc && m.status === 'en attente' && m.id !== except && !m.noStock && m.type !== E.T.DEFOUT).reduce((a, m) => a + m.lines.filter(l => l.sku === sku).reduce((b, l) => b + l.units, 0), 0); }
@@ -41,10 +40,9 @@ test('droits : un acteur ne peut ni approuver, ni expédier, ni réceptionner po
   rejects(() => run('mvApprove', { id: r.id }, D1), /non autorisée/);
   run('mvApprove', { id: r.id }, MGR);
   rejects(() => run('mvShip', { id: r.id }, D1), /détenteur/);
-  // depuis le 12/12/2026, d1 est approvisionné par sa gestionnaire (portefeuille Abidjan) : c'est elle qui expédie depuis son stock
+  // depuis le 12/12/2026, d1 est approvisionné par sa gestionnaire (portefeuille Abidjan) : la remise part de son stock et seul d1 la confirme
   assert.equal(E.getState().moves.find(m => m.id === r.id).from, 'gst:g1'); rejects(() => run('mvShip', { id: r.id }, MGR), /détenteur/);
-  run('mvShip', { id: r.id }, { role: 'gest', ref: 'g1' });
-  rejects(() => run('mvReceive', { id: r.id, got: [48] }, D3), /destinataire/);
+  for (const a of [D3, MGR, { role: 'gest', ref: 'g1' }]) { rejects(() => run('mvReceive', { id: r.id, got: [48] }, a), /destinataire/); rejects(() => run('mvDecline', { id: r.id, reason: 'x' }, a), /destinataire/); }
   rejects(() => run('mvRequest', { from: 'org:d3', to: 'dir', type: E.T.RET, lines: [{ sku: 'BBL-NRG-250', units: 24 }] }, D1), /propre stock/);
   rejects(() => run('commPay', { org: 'd1', proof: 'x' }, D1), /non autorisée/);
 });
@@ -123,13 +121,13 @@ test('ajustement d’inventaire : historisé, refusé si la quantité comptée e
   rejects(() => run('mvApprove', { id: r3.id }, MGR), /inférieure au stock réservé/); ok();
 });
 
-test('entrée en stock usine : uniquement après réception et comptage au dépôt', () => {
+test('entrée en stock usine : créditée uniquement à la validation, une seule fois', () => {
   const S = fresh(); const sku = 'BBL-NRG-250'; const d0 = S.stock.dir[sku];
   rejects(() => run('mvRequest', { type: E.T.ENTRY, lines: [{ sku, units: 2400 }] }, MGR), /Référence/);
   const r = run('mvRequest', { type: E.T.ENTRY, lines: [{ sku, units: 2400 }], docRef: 'BP-001' }, MGR);
   assert.equal(S.stock.dir[sku], d0);
-  run('mvApprove', { id: r.id }, MGR); assert.equal(S.stock.dir[sku], d0);
-  run('mvReceive', { id: r.id, got: [2400] }, MGR); assert.equal(S.stock.dir[sku], d0 + 2400); ok();
+  run('mvApprove', { id: r.id }, MGR); assert.equal(S.stock.dir[sku], d0 + 2400);
+  rejects(() => run('mvReceive', { id: r.id, got: [2400] }, MGR), /pas en transit/); rejects(() => run('mvApprove', { id: r.id }, MGR), /plus en attente/); assert.equal(S.stock.dir[sku], d0 + 2400); ok();
 });
 
 test('vue filtrée : un distributeur ne reçoit pas les données des autres acteurs', () => {
