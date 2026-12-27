@@ -76,3 +76,30 @@ test('pdv-match : le commercial sait si le PDV existe déjà ; ceux d’un autre
   r = await k.req('pdv-match', { name: 'Bar Le Palmier' }); assert.ok(r.body.matches.every(x => x.level !== 'sûr'), 'un nom courant seul ne suffit jamais');
   assert.equal((await (await as('gest.abidjan')).req('pdv-match', { name: 'x' })).status, 403);
 });
+
+test('gestionnaire : rattachements cochés à la création (commerciaux, partenaires, distributeurs), sans portefeuille préalable', async () => {
+  const a = await as('admin'); let st = (await a.req('state')).body.state;
+  const d = st.orgs.find(o => o.type === 'Distributeur' && o.pf === 'PF1'), pt = st.orgs.find(o => o.type === 'Partenaire');
+  const mk = (login, fiche) => adm(a, { action: 'create', login, display: login, role: 'gest', ref: 'new', fiche });
+  // refus : rien n'est créé si une ligne est invalide
+  let r = await mk('oceane', { orgs: [d.id, 'inconnu'] }); assert.ok(r.status >= 400); assert.ok(!(await a.req('state')).body.state.portfolios.some(p => p.name === 'oceane'));
+  r = await adm(a, { action: 'create', login: 'com.seul', display: 'Com Seul', role: 'commercial', ref: 'new', fiche: { city: 'Abidjan' } }); const cid = r.body.users.find(u => u.login === 'com.seul').ref, cpw = r.body.password;
+  r = await mk('oceane', { zone: 'Abidjan', orgs: [d.id, pt.id], coms: [cid] }); assert.equal(r.status, 200, JSON.stringify(r.body)); const pw = r.body.password, gid = r.body.users.find(u => u.login === 'oceane').ref;
+  st = (await a.req('state')).body.state; const pf = st.users.find(u => u.id === gid).pf;
+  assert.equal(st.portfolios.find(p => p.id === pf).name, 'oceane'); assert.deepEqual([d.id, pt.id].map(i => st.orgs.find(o => o.id === i).pf), [pf, pf]); assert.equal(st.users.find(u => u.id === cid).pf, pf);
+  // la gestionnaire voit exactement ses rattachés ; le commercial sans structure voit sa gestionnaire et peut lui demander du stock
+  const g = await as('oceane', pw); const gv = (await g.req('state')).body.state; assert.deepEqual(gv.orgs.filter(o => o.type !== 'BBL').map(o => o.id).sort(), [d.id, pt.id].sort()); assert.ok(gv.users.some(u => u.id === cid));
+  const c = await as('com.seul', cpw); assert.ok((await c.req('state')).body.state.users.some(u => u.id === gid && u.pf === pf));
+  const lines = [{ sku: st.products[0].sku, units: 10 * st.products[0].upp }], cmd = async (who, c, payload) => { const z = await who.req('cmd', { cmd: c, payload }); assert.equal(z.status, 200, c + ' ' + JSON.stringify(z.body)); };
+  await cmd(a, 'mvRequest', { from: 'dir', to: 'gst:' + gid, lines }); const m0 = (await a.req('state')).body.state.moves.find(m => m.to === 'gst:' + gid).id;
+  await cmd(a, 'mvApprove', { id: m0 }); await cmd(a, 'mvShip', { id: m0 }); await cmd(g, 'mvReceive', { id: m0, got: [lines[0].units] });
+  r = await c.req('cmd', { cmd: 'mvRequest', payload: { type: 'Approvisionnement', to: 'com:' + cid, lines: [{ sku: st.products[0].sku, units: st.products[0].upp }] } }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok((await g.req('state')).body.state.moves.some(m => m.from === 'gst:' + gid && m.to === 'com:' + cid));
+  // seul le DCM rattache ; retrait appliqué immédiatement
+  assert.ok((await g.req('cmd', { cmd: 'gestLinks', payload: { user: gid, orgs: ['d2'] } })).status >= 400);
+  assert.equal((await a.req('cmd', { cmd: 'gestLinks', payload: { user: gid, delOrgs: [pt.id], delComs: [cid] } })).status, 200);
+  assert.deepEqual((await g.req('state')).body.state.orgs.filter(o => o.type !== 'BBL').map(o => o.id), [d.id]);
+  // aucune ligne cochée : accepté (on peut créer la gestionnaire avant les distributeurs), un distributeur peut ensuite la choisir
+  r = await mk('awa.g', {}); assert.equal(r.status, 200, JSON.stringify(r.body)); const g2 = r.body.users.find(u => u.login === 'awa.g').ref;
+  r = await adm(a, { action: 'create', login: 'distri.awa', display: 'Distri Awa', role: 'distributeur', ref: 'new', fiche: { name: 'Distri Awa', city: 'Abidjan', com: 'com1', gest: g2 } }); assert.equal(r.status, 200, JSON.stringify(r.body));
+});

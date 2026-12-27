@@ -662,7 +662,7 @@ async function api(req, res, route, url) {
         else if (!ref || ref === 'new') {
           const name = String(f.name || display).trim(); if (!name) throw biz('Nom obligatoire.');
           if (b.role === 'commercial') ref = (await execute(user, 'commercialCreate', { name, city: f.city, zone: f.zone, phone: f.phone, visites: f.visites, uniques: f.uniques, nouveaux: f.nouveaux, ca: f.ca }, ip)).id;
-          else if (b.role === 'gest' || b.role === 'gsenior') { if (b.role === 'gest' && !f.pf) throw biz('Portefeuille obligatoire pour un gestionnaire.'); ref = (await execute(user, 'staffCreate', { kind: b.role === 'gest' ? 'GEST' : 'GSEN', name, pf: f.pf, zone: f.zone, phone: f.phone }, ip)).id; }
+          else if (b.role === 'gest' || b.role === 'gsenior') { ref = (await execute(user, 'staffCreate', { kind: b.role === 'gest' ? 'GEST' : 'GSEN', name, pf: f.pf, zone: f.zone, phone: f.phone, orgs: b.role === 'gest' ? f.orgs || [] : undefined, coms: b.role === 'gest' ? f.coms || [] : undefined }, ip)).id; }
           else if (b.role === 'distributeur' || b.role === 'partenaire') ref = (await execute(user, 'orgCreate', { type: b.role === 'distributeur' ? 'Distributeur' : 'Partenaire', name, city: f.city, zone: f.zone, phone: f.phone, com: f.com, gest: f.gest, partner: f.partner }, ip)).id;
           else throw biz('Choisissez le périmètre de ce compte.');
         } else if ((b.role === 'distributeur' || b.role === 'partenaire') && refExists(b.role, ref)) {
@@ -673,6 +673,7 @@ async function api(req, res, route, url) {
         }
         if (!refExists(b.role, ref)) throw biz('Périmètre invalide pour ce profil.');
         if (['commercial', 'gest', 'gsenior'].includes(b.role)) { const other = await db.one('SELECT login FROM users WHERE role=$1 AND ref=$2', [b.role, ref]); if (other) throw biz('Cette personne a déjà un compte (' + other.login + ').'); }
+        if (b.role === 'gest' && b.ref && b.ref !== 'new' && ((f.orgs || []).length || (f.coms || []).length)) await execute(user, 'gestLinks', { user: ref, orgs: f.orgs, coms: f.coms }, ip); // fiche existante
         const u = await createUser(b.login, display || refLabel(b.role, ref), b.role, ref);
         if (b.role === 'pdv') await execute(user, 'pdvConnect', { pdv: ref, on: true }, ip);
         await habLog(user, 'Compte créé ' + u.login + ' : profil ' + b.role + ', périmètre ' + ref + ' (' + refLabel(b.role, ref) + ')', ip);

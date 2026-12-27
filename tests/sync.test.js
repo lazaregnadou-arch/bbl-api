@@ -73,6 +73,7 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [2, () => { H.run('orgLinks', { org: pick(orgs), com: pick(coms()), gest: pick(gests()), withPdv: rnd() < .5 }, MGR); }],
     [2, () => { H.run('pfAssignOrg', { org: pick(orgs), pf: pick((S().portfolios || []).map(p => p.id)) }, MGR); }],
     [1, () => { H.run('pfAssignGest', { user: pick(['g1', 'g2']), pf: pick((S().portfolios || []).map(p => p.id).concat([null])) }, MGR); }],
+    [2, () => { H.run('gestLinks', { user: pick(gests()), orgs: [pick(orgs)], coms: [pick(coms())], delOrgs: [pick(orgs)], delComs: [pick(coms())] }, MGR); }],
     [1, () => { H.run('staffCreate', { kind: 'GEST', name: 'Gestionnaire ' + (++vn), pf: pick((S().portfolios || []).map(p => p.id)) }, MGR); }],
     [2, () => { H.run('ficheUpdate', { id: pick(['d1', 'd2', 'com1', 'g1']), zone: 'Zone ' + Math.floor(rnd() * 5), phone: '0102' + Math.floor(rnd() * 1e6) }, MGR); }],
     [2, () => { H.run('paramsSave', { lowPacks: 5 + Math.floor(rnd() * 20), retardDays: 10, wowDrop: 20, momDrop: 10, gpsMaxDist: 100, versementValidation: true }, MGR); }],
