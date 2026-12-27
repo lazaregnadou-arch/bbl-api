@@ -37,6 +37,10 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 (`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` (DCM).
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
 
+## Demandes en attente de stock
+La part demandée au-delà du stock (`wait` dans `visitFinish` et `sale`, ou `demandCreate`) est rangée dans `orders` avec `demand: true` : ni vente,
+ni réservation. `demandServe` vend ce qui est disponible (à payer par le PDV) et laisse le reste en attente ; livraison refusée = demande remise en attente.
+
 ## Moteur partagé
 `shared/engine.js` existe en **deux copies identiques** (ce dépôt et bbl-energy-frontend). Ce dépôt est la référence :
 après toute modification, copier le fichier dans le frontend et redéployer les deux. `/api/health` publie l'empreinte du moteur ;

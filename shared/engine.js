@@ -204,7 +204,9 @@ function refuseMove(m, reason, cancelled) {
   must(reason && String(reason).trim(), 'Le motif est obligatoire.');
   m.status = cancelled ? 'annulé' : 'refusé'; m.reason = String(reason).slice(0, 300); m.hist.push({ ts: now(), who: who(), what: (cancelled ? 'Annulé : ' : 'Refusé : ') + m.reason });
   if (m.sale) { var s = saleById(m.sale); if (s) cancelSale(s, 'Livraison ' + (cancelled ? 'annulée' : 'refusée') + ' (' + m.id + ') : ' + m.reason); }
-  if (m.order) { var od = S.orders.find(function (x) { return x.id === m.order; }); if (od) { od.status = 'livraison refusée'; notify(od.pdv, 'Livraison refusée', od.id + ' · ' + m.reason); } }
+  if (m.order) { var od = S.orders.find(function (x) { return x.id === m.order; });
+    if (od && od.demand) { reopenDemand(od, m); od = null; }
+    if (od) { od.status = 'livraison refusée'; notify(od.pdv, 'Livraison refusée', od.id + ' · ' + m.reason); } }
   if (m.def) { var d = S.defects.find(function (x) { return x.id === m.def; }); if (d) d.hist.push({ ts: now(), what: 'Mouvement ' + m.id + ' refusé' }); }
   notify(notifKey(m.from), cancelled ? 'Mouvement annulé' : 'Mouvement refusé', m.id + ' · motif : ' + m.reason);
   audit('Mouvement ' + m.id + (cancelled ? ' annulé : ' : ' refusé : ') + m.reason);
@@ -236,7 +238,7 @@ function receiveMove(m, got) {
     m.hist.push({ ts: now(), who: 'Système', what: 'Dossier de litige ouvert automatiquement' }); notify('mgr', 'Écart de quantité', m.id + ' · ' + locName(m.to)); }
   else { m.status = 'clôturé'; m.hist.push({ ts: now(), who: 'Système', what: 'Stock destinataire mis à jour — opération archivée' }); }
   if (over) notify('mgr', 'Excédent signalé à la réception', m.id + ' · ' + over + ' unité(s) non créditée(s)');
-  if (m.def) defMoveDone(m);
+  if (m.def) defMoveDone(m); else demandsReady(m.to, m.lines);
   audit('Réception ' + m.id + (gap ? ' avec écart' : ''));
   return gap;
 }
@@ -398,6 +400,31 @@ function releasePaid(s, keep, why) {
   s.paid -= over; // le reste avait été reçu au moment de la vente
   var txt = (pdv(s.buyer) || {}).name + ' · ' + fmt(tot) + ' · ' + s.id + ' (' + why + ')'; [sellerKey(s.seller), 'mgr'].forEach(function (k) { notify(k, 'Trop-perçu à rendre au PDV', txt); }); audit('Trop-perçu à rendre au PDV : ' + txt);
 }
+/* ============ Demandes en attente de stock ============
+   Ce que le client veut au-delà du stock : rangé avec les commandes (S.orders, demand = true, seller = vendeur), sans vente, sans réservation de stock.
+   lines = reste à servir ; asked = quantités demandées au départ. Servir une demande crée une vente normale, non payée (voir recouvrement). */
+var T_WAIT = 'en attente de stock';
+var openDemands = function (filter) { return S.orders.filter(function (o) { return o.demand && o.status === T_WAIT && (!filter || filter(o)); }).sort(function (a, b) { return a.ts - b.ts; }); };
+function canDemand(a, o) { // mêmes acteurs que pour la vente
+  if (a.role === 'commercial') return o.seller === 'com:' + a.ref || (o.seller.indexOf('org:') === 0 && (pdv(o.pdv) || {}).com === a.ref);
+  if (a.role === 'distributeur' || a.role === 'partenaire') return o.seller === 'org:' + a.ref;
+  if (a.role === 'cdi') return o.seller === actorLoc(a) && o.by === a.ref; return false;
+}
+var demandLines = function (L) { return (L || []).map(function (l) { return { sku: l.sku, units: intOf(l.packs) * P(l.sku).upp }; }).filter(function (l) { return l.units !== 0; }); };
+function addDemand(seller, x, lines, a, visit, ts) {
+  checkLines(lines); lines.forEach(function (l) { must(!(P(l.sku).alc && !x.alc), P(l.sku).short + ' : demande impossible, PDV sans licence alcool.'); });
+  var o = { id: ref('DEM'), ts: ts || now(), pdv: x.id, org: x.org, seller: seller, demand: true, by: actorKey(a), visit: visit || null, lines: lines, asked: clone(lines), status: T_WAIT }; S.orders.push(o);
+  var t = x.name + ' · ' + demandText(o); ['mgr', sellerKey(seller)].forEach(function (k) { if (k !== o.by) notify(k, 'Demande client en attente de stock', t); }); audit('Demande ' + o.id + ' en attente de stock : ' + t); return o;
+}
+var demandText = function (o) { return o.lines.map(function (l) { return P(l.sku).short + ' ' + packs(l.units, l.sku); }).join(', '); };
+/* ce qui peut être livré maintenant, en packs entiers */
+function demandServable(o) { return o.lines.map(function (l) { var u = P(l.sku).upp; return { sku: l.sku, units: Math.min(l.units, Math.max(0, Math.floor(availRaw(o.seller, l.sku) / u) * u)) }; }).filter(function (l) { return l.units > 0; }); }
+/* livraison refusée par le DCM : la vente est annulée, le client attend toujours */
+function reopenDemand(o, m) { m.lines.forEach(function (l) { var k = o.lines.find(function (z) { return z.sku === l.sku; }); if (k) k.units += l.units; else o.lines.push({ sku: l.sku, units: l.units }); });
+  if (o.status === 'servie') o.status = T_WAIT; notify(o.by, 'Livraison refusée : demande remise en attente', o.id + ' · ' + m.reason); }
+/* stock reçu : prévenir le vendeur et celui qui a noté la demande */
+function demandsReady(loc, lines) { var L = openDemands(function (o) { return o.seller === loc && o.lines.some(function (l) { return lines.some(function (z) { return z.sku === l.sku && z.received > 0; }); }); }); if (!L.length) return;
+  var to = [sellerKey(loc)].concat(L.map(function (o) { return o.by; })); to.filter(function (k, i) { return to.indexOf(k) === i; }).forEach(function (k) { notify(k, 'Stock reçu : demandes clients à servir', L.length + ' demande(s) en attente · ' + locName(loc)); }); }
 /* réduit une vente (quantités non livrées et constatées en perte) */
 function adjustSale(s, missing, why) {
   s.lines.forEach(function (l) { if (missing[l.sku]) l.units = Math.max(0, l.units - missing[l.sku]); });
@@ -745,7 +772,8 @@ var CMD = {
     lines.forEach(function (l) { must(l.price > 0 && l.price < 1e7, 'Prix invalide pour ' + P(l.sku).short + '.'); });
     var r = saleWithDelivery({ seller: 'org:' + o.id, buyer: buyer.id, lines: lines, by: o.com, agent: a.role === 'cdi' ? a.ref : null, pay: str(p.pay, 40), encaisse: p.encaisse === '' || p.encaisse == null ? null : intOf(p.encaisse) });
     var ind = S.comm.find(function (c) { return c.sale === r.s.id && c.type === 'indirecte'; }); if (ind) notify('org:' + ind.ben, 'Commission indirecte', shortName(o.id) + ' · ' + Math.round(ind.packs) + ' pk · ' + fmt(ind.amount));
-    return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée · livraison ' + r.mv.id + ' soumise au manager BBL' }; },
+    var w = demandLines(p.wait), dm = w.length ? addDemand('org:' + o.id, buyer, w, a) : null;
+    return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée · livraison ' + r.mv.id + ' soumise au manager BBL' + (dm ? ' · en attente de stock : ' + demandText(dm) : '') }; },
   versementDeclare: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var o = orgOfActor(a); var amt = intOf(p.amount);
     must(Number.isInteger(amt) && amt > 0 && amt < 1e10, 'Montant obligatoire.');
     var v = addVersement({ ts: now(), org: o.id, amount: amt, mode: str(p.mode, 40) || 'Virement', docRef: str(p.docRef, 80), by: who() }, { pending: !!S.params.versementValidation });
@@ -758,6 +786,16 @@ var CMD = {
     return { msg: 'Fonds confirmés : ' + v.alloc.length + ' vente(s) soldée(s) ou réduite(s)' + (n ? ' · ' + n + ' commission(s) acquise(s)' : '') + (v.unallocated ? ' · excédent ' + fmt(v.unallocated) : '') }; },
   versementReject: function (p, a) { needRole(a, ['manager']); var v = S.versements.find(function (x) { return x.id === p.id; }); must(v && v.status === 'à confirmer', 'Versement déjà traité.'); must(str(p.reason), 'Motif obligatoire.');
     v.status = 'rejeté'; v.reason = str(p.reason, 300); v.unallocated = 0; notify('org:' + v.org, 'Versement rejeté', fmt(v.amount) + ' · ' + v.reason); audit('Versement ' + v.id + ' rejeté : ' + v.reason); return { msg: 'Versement rejeté — l’acteur est notifié' }; },
+  /* ----- demandes en attente de stock ----- */
+  demandCreate: function (p, a) { needRole(a, ['distributeur', 'partenaire', 'cdi']); var o = orgOfActor(a), x = pdv(p.pdv); must(o && x && x.org === o.id, 'Ce PDV n’est pas rattaché à votre structure.');
+    var d = addDemand('org:' + o.id, x, demandLines(p.lines), a); return { id: d.id, msg: 'Demande gardée en attente de stock : ' + demandText(d) }; },
+  demandServe: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var o = S.orders.find(function (z) { return z.id === p.id && z.demand; }); must(o && canDemand(a, o), 'Demande introuvable.'); must(o.status === T_WAIT, 'Demande déjà traitée.');
+    var L = demandServable(o); must(L.length, 'Le stock est encore insuffisant pour cette demande.');
+    var r = saleWithDelivery({ seller: o.seller, buyer: o.pdv, lines: L.map(function (l) { return { sku: l.sku, units: l.units, price: P(l.sku).pv }; }), by: a.role === 'commercial' ? a.ref : o.seller.indexOf('org:') === 0 ? (org(o.seller.slice(4)) || {}).com : a.ref, agent: a.role === 'cdi' ? a.ref : null, pay: 'Crédit PDV', encaisse: 0, order: o.id });
+    L.forEach(function (l) { o.lines.find(function (z) { return z.sku === l.sku; }).units -= l.units; }); o.lines = o.lines.filter(function (l) { return l.units > 0; }); if (!o.lines.length) o.status = 'servie';
+    return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée, à payer par le PDV · livraison ' + r.mv.id + ' soumise au manager BBL' + (o.lines.length ? ' · reste en attente : ' + demandText(o) : '') }; },
+  demandCancel: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var o = S.orders.find(function (z) { return z.id === p.id && z.demand; }); must(o && canDemand(a, o), 'Demande introuvable.'); must(o.status === T_WAIT, 'Demande déjà traitée.'); must(str(p.reason), 'Motif obligatoire.');
+    o.status = 'annulée'; o.reason = str(p.reason, 200); if (o.by !== actorKey(a)) notify(o.by, 'Demande client annulée', o.id + ' · ' + o.reason); audit('Demande ' + o.id + ' annulée : ' + o.reason); return { msg: 'Demande annulée' }; },
   /* ----- recouvrement auprès d'un PDV : déclaré sur le terrain, acquis à la confirmation du DCM ----- */
   recouvDeclare: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var x = pdv(p.pdv); must(x, 'PDV introuvable.'); var amt = intOf(p.amount);
     must(Number.isInteger(amt) && amt > 0, 'Montant obligatoire.'); must(RECOUV_MODES.indexOf(p.mode) >= 0, 'Mode de paiement obligatoire.');
@@ -883,6 +921,7 @@ var CMD = {
       v.sale = r.s.id; resolveAlerts(x.id, lines.map(function (l) { return l.sku; }), 'vente');
       if (r.s.kind === 'secondaire' && a.role === 'commercial') notify('org:' + x.org, 'Commande à livrer', x.name + ' · ' + fmt(r.s.amount) + ' (commission provisoire)');
       msg = 'Visite et vente de ' + fmt(r.s.amount) + ' enregistrées · livraison ' + r.mv.id + ' en attente de validation'; }
+    var w = demandLines(p.wait); if (w.length) { var dm = addDemand(a.role === 'commercial' && p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org, x, w, a, v.id, ts); v.demand = dm.id; msg += ' · en attente de stock : ' + demandText(dm); }
     var vr = visitVisibility(p, a, x, v, ts, gps);
     if (vr && vr.dep.length) msg += ' · ' + vr.dep.reduce(function (s0, d) { return s0 + d.qty; }, 0) + ' support(s) de visibilité ' + (vr.pending ? 'en attente de régularisation (stock insuffisant)' : 'déployé(s)');
     if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts);
@@ -1032,9 +1071,9 @@ function viewParts(st, a, light) {
       R.colls.comm = { f: function (c) { return c.ben === a.ref; } };
       R.colls.versements = { f: function (x) { return x.org === a.ref; } }; R.colls.payments = { f: function (x) { return x.ben === a.ref; } };
       R.colls.supplies = { f: function (x) { return O(x.org); } }; R.colls.avoirs = { f: function (x) { return x.org === a.ref; } };
-      R.colls.orders = { f: function (x) { return x.org === a.ref; } }; }
+      R.colls.orders = { f: function (x) { return x.seller ? x.seller === 'org:' + a.ref : x.org === a.ref; } }; }
     else { R.colls.comm = NONE; R.colls.versements = NONE; R.colls.payments = NONE; R.colls.supplies = NONE; R.colls.avoirs = NONE;
-      R.colls.orders = a.role === 'pdv' ? { f: function (x) { return x.pdv === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return O(x.org); } } : NONE; }
+      R.colls.orders = a.role === 'pdv' ? { f: function (x) { return x.pdv === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return x.seller ? L(x.seller) || (PV(x.pdv) && x.seller.indexOf('org:') === 0) : O(x.org); } } : { f: function (x) { return x.demand && x.by === a.ref; } }; }
     // visites (horaires) : commercial = propre activité + réseau rattaché ; structure = propre + ses commerciaux ; commercial externe = individuel
     R.colls.visits = { f: function (x) { return SK(x.by); } };
     sk.forEach(function (k) { if (k.indexOf('org:') < 0 && !U(k)) { var uu = user(k); if (uu) v.users.push(uu); } });
@@ -1622,7 +1661,7 @@ function gestParts(st, a, R, done, setV) {
   R.colls.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); } };
   R.colls.sales = { f: function (s) { return L(s.seller) || PV(s.buyer); } };
   R.colls.versements = { f: function (x) { return O(x.org); } }; R.colls.comm = { f: function (c) { return O(c.ben); } }; R.colls.payments = { f: function (x) { return O(x.ben); } }; R.colls.recouv = { f: function (x) { return L(x.seller) || PV(x.pdv); } };
-  R.colls.supplies = { f: function (x) { return O(x.org); } }; R.colls.avoirs = { f: function (x) { return O(x.org); } }; R.colls.orders = { f: function (x) { return O(x.org); } };
+  R.colls.supplies = { f: function (x) { return O(x.org); } }; R.colls.avoirs = { f: function (x) { return O(x.org); } }; R.colls.orders = { f: function (x) { return x.seller ? L(x.seller) : O(x.org); } };
   R.colls.cancelled = { f: function (c) { return c.sale && (L(c.sale.seller) || PV(c.sale.buyer)); } };
   R.colls.visits = { f: function (x) { return PV(x.pdv) || K(x.by); } };
   R.colls.defects = { f: function (d) { return L(d.loc); } }; R.colls.losses = { f: function (l) { return L(l.loc); } };
@@ -1685,7 +1724,7 @@ function integrityCheck() {
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
-  getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
+  getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, openDemands: openDemands, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
   upgrade71: upgrade71, SCHEMA: SCHEMA, VIS_PHOTO_MSG: VIS_PHOTO_MSG, vsGet: vsGet, visKpis: visKpis, visOrderProposal: visOrderProposal, pdvVisState: pdvVisState, hoursOf: hoursOf, hoursTable: hoursTable, periodRange: periodRange, hhmm: hhmm,
