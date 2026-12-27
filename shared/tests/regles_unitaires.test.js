@@ -79,8 +79,7 @@ test('cycle : provisoire → acquise (vente soldée) → validée → réglée ;
 test('une commission réglée n’est jamais réécrite : l’annulation passe par une ligne de régularisation', () => {
   const S = fresh(); const { s, dir } = sell(S, 2, 9000); const paid = dir.amount;
   payAll(S); run('commValidate', { org: 'd1' }, MGR); run('commPay', { org: 'd1', proof: 'VIR-1' }, MGR);
-  const mv = S.moves.find(m => m.sale === s.id);
-  run('mvRefuse', { id: mv.id, reason: 'PDV fermé' }, MGR);
+  run('saleCancel', { id: s.id, reason: 'Erreur de saisie' }, MGR); ok();
   assert.equal(dir.amount, paid, 'la ligne réglée reste intacte');
   const reg = S.comm.filter(c => c.sale === s.id && c.regul && c.type === 'directe');
   assert.equal(reg.length, 1); assert.equal(reg[0].amount, -paid); assert.equal(reg[0].state, 'acquise');
