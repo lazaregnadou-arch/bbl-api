@@ -46,7 +46,7 @@ function cityName(s) {
   return seen || v.charAt(0).toUpperCase() + v.slice(1);
 }
 var COMMUNES = ['Yopougon', 'Abobo', 'Cocody', 'Adjamé', 'Treichville', 'Marcory', 'Koumassi', 'Port-Bouët', 'Plateau', 'Attécoubé', 'Bingerville', 'Anyama', 'Songon'];
-var PDV_TYPES = ['Boutique', 'Maquis', 'Kiosque', 'Bar', 'Supérette', 'Station', 'Grossiste'];
+var PDV_TYPES = ['Boutique', 'Maquis', 'Kiosque', 'Bar', 'Supérette', 'Station', 'Cave', 'Gare routière', 'Buvette', 'Tablier / Glacière', 'Restaurant', 'Hôtel', 'Boulangerie', 'Supermarché', 'Demi-grossiste', 'Grossiste', 'Super grossiste', 'Autre'];
 var FIRST = ['Tantie Rose', 'Le Baobab', 'Sainte Rita', 'Chez Ali', 'La Joie', 'Le Carrefour', 'Bon Coin', 'Chez Fanta', 'Le Palmier', 'Mama Africa', 'Le Phare', 'Belle Vue', 'Chez Moussa', 'Étoile', 'Le Rond-Point', 'Grâce Divine', 'Chez Yao', 'La Rose', 'Le Calao', 'Les Amis'];
 var KA = 60; // fenêtre d'activité PDV (jours)
 /* projection GPS réel → carte schématique (calée sur Abidjan, Man, Korhogo, San-Pédro) */
@@ -627,7 +627,7 @@ function seed() {
     var n = 1;
     var mk = function (city, o, com, k) { for (var i = 0; i < k; i++) { var c = CITIES[city];
       St.pdvs.push({ id: 'pdv' + n, code: 'PDV-CI-' + city.slice(0, 3).toUpperCase() + '-' + String(n).padStart(5, '0'), name: pick(['Maquis ', 'Boutique ', 'Kiosque ', 'Bar ', 'Supérette ']) + pick(FIRST),
-        type: pick(PDV_TYPES), city: city, commune: city === 'Abidjan' ? pick(COMMUNES.slice(0, 10)) : city, org: o, com: com, x: c[0] + rnd(-16, 16), y: c[1] + rnd(-12, 12), classe: pick(['A', 'B', 'B', 'C', 'C']),
+        type: pick(['Boutique', 'Maquis', 'Kiosque', 'Bar', 'Supérette', 'Station', 'Grossiste']), city: city, commune: city === 'Abidjan' ? pick(COMMUNES.slice(0, 10)) : city, org: o, com: com, x: c[0] + rnd(-16, 16), y: c[1] + rnd(-12, 12), classe: pick(['A', 'B', 'B', 'C', 'C']),
         created: t - ri(5, 300) * DAY, firstSale: null, lastSale: null, lastVisit: null, phone: '07 •• •• ' + ri(10, 99) + ' ' + ri(10, 99), stock: {}, stockAt: null, alc: Math.random() < .6, demoPos: true }); n++; } };
     mk('Abidjan', 'd1', 'com1', 24); mk('Abidjan', 'p1', 'com1', 16); mk('San-Pédro', 'd3', 'com2', 10); mk('Yamoussoukro', 'p2', 'com2', 12); mk('Bouaké', 'd2', 'com2', 18); mk('Korhogo', 'd2', 'com2', 4); mk('Daloa', 'p2', 'com2', 4);
     St.pdvs.filter(function (p, i) { return i % 4 === 0 && p.created < t - 150 * DAY; }).forEach(function (p) { p.firstSale = p.created + 5 * DAY; p.lastSale = t - ri(70, 140) * DAY; p.inactiveSince = p.lastSale + KA * DAY; });
@@ -942,7 +942,7 @@ var CMD = {
     var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
+    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : p.type ? 'Autre' : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
     S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
     if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
@@ -1236,9 +1236,9 @@ var actorKeyName = function (k) { if (!k) return '—'; if (k.indexOf('org:') ==
    Quatre indices combinés : téléphone (le plus fiable), position GPS, nom (même avec une faute de frappe), ressemblance de la photo
    (empreinte visuelle 64 bits calculée sur le téléphone, sans service extérieur). « sûr » : rattachement automatique ; « possible » :
    le commercial confirme ; en dessous : nouveau PDV. Le calcul porte sur tous les PDV (y compris ceux d'un autre commercial). */
-var PDV_STOP = ['boutique', 'maquis', 'kiosque', 'bar', 'superette', 'station', 'grossiste', 'chez', 'le', 'la', 'les', 'du', 'de', 'des', 'l', 'd', 'et', 'au', 'aux', 'pdv', 'cave', 'depot'];
+var PDV_STOP = ['boutique', 'maquis', 'kiosque', 'bar', 'superette', 'station', 'grossiste', 'chez', 'le', 'la', 'les', 'du', 'de', 'des', 'l', 'd', 'et', 'au', 'aux', 'pdv', 'cave', 'depot', 'buvette', 'restaurant', 'hotel', 'boulangerie', 'supermarche', 'tablier', 'glaciere'];
 var normName = function (s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (w) { return w && PDV_STOP.indexOf(w) < 0; }).join(' '); };
-var PDV_KIND = ['boutique', 'maquis', 'kiosque', 'bar', 'superette', 'station', 'grossiste', 'cave', 'depot'];
+var PDV_KIND = ['boutique', 'maquis', 'kiosque', 'bar', 'superette', 'station', 'grossiste', 'cave', 'depot', 'buvette', 'restaurant', 'hotel', 'boulangerie', 'supermarche', 'tablier', 'glaciere'];
 var typeWord = function (s) { var w = String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/); for (var i = 0; i < w.length; i++) if (PDV_KIND.indexOf(w[i]) >= 0) return w[i]; return ''; };
 var normTel = function (s) { /* moins de 8 chiffres (numéro masqué ou incomplet) : jamais comparé */ var d = String(s || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : ''; };
 function nameSim(a, b) { a = normName(a).replace(/ /g, ''); b = normName(b).replace(/ /g, ''); if (!a || !b) return 0; if (a === b) return 1; if (a.length < 2 || b.length < 2) return 0;
@@ -1819,7 +1819,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
