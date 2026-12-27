@@ -1098,7 +1098,7 @@ function viewParts(st, a, light) {
     v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || O(k) || U(k)) v.targets[k] = st.targets[k]; });
     R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
     if (a.role === 'commercial') { // « Mes distributeurs / partenaires » (consultation) : nom du portefeuille et des gestionnaires de chaque structure supervisée
-      var pfs = {}; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
+      var pfs = {}; if ((user(a.ref) || {}).pf) pfs[user(a.ref).pf] = 1; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
       v.portfolios = (st.portfolios || []).filter(function (p) { return pfs[p.id]; }).map(function (p) { return { id: p.id, name: p.name }; });
       st.users.forEach(function (u) { if (u.role === 'GEST' && u.status !== 'inactif' && pfs[u.pf] && !v.users.some(function (z) { return z.id === u.id; })) v.users.push({ id: u.id, name: u.name, role: u.role, pf: u.pf, phone: u.phone, status: u.status }); }); }
     R.colls.recouv = a.role === 'pdv' ? NONE : { f: function (x) { return a.role === 'cdi' ? x.by === a.ref : L(x.seller) || (a.role === 'commercial' && PV(x.pdv)); } };
@@ -1565,15 +1565,19 @@ var READ_ONLY_ROLES = { gsenior: { notifRead: 1 }, gest: { notifRead: 1, mvReque
 function suppliersOf(loc) {
   if (!loc) return []; var pfs = [];
   if (loc.indexOf('org:') === 0) { var o = org(loc.slice(4)); if (o && o.pf) pfs = [o.pf]; }
-  else if (loc.indexOf('com:') === 0) S.orgs.forEach(function (o) { if (o.com === loc.slice(4) && o.pf && pfs.indexOf(o.pf) < 0) pfs.push(o.pf); });
+  else if (loc.indexOf('com:') === 0) { var cu = user(loc.slice(4)); if (cu && cu.pf) pfs.push(cu.pf); // rattachement direct du commercial (en premier), puis les structures qu'il supervise
+    S.orgs.forEach(function (o) { if (o.com === loc.slice(4) && o.pf && pfs.indexOf(o.pf) < 0) pfs.push(o.pf); }); }
   return S.users.filter(function (u) { return u.role === 'GEST' && u.status !== 'inactif' && u.pf && pfs.indexOf(u.pf) >= 0; }).map(function (u) { return 'gst:' + u.id; });
 }
 /* destinataires d'une gestionnaire : structures de son portefeuille et commerciaux BBL qui les supervisent */
 function clientsOf(gloc) {
   var g = user(String(gloc || '').slice(4)); if (!g || g.role !== 'GEST' || !g.pf) return [];
   var os = S.orgs.filter(function (o) { return o.type !== 'BBL' && o.pf === g.pf; }); var out = os.map(function (o) { return 'org:' + o.id; });
-  os.forEach(function (o) { var c = user(o.com); if (c && c.role === 'COM' && c.status !== 'inactif' && out.indexOf('com:' + c.id) < 0) out.push('com:' + c.id); }); return out;
+  os.forEach(function (o) { var c = user(o.com); if (c && c.role === 'COM' && c.status !== 'inactif' && out.indexOf('com:' + c.id) < 0) out.push('com:' + c.id); });
+  comsOfPf(g.pf).forEach(function (c) { if (out.indexOf('com:' + c.id) < 0) out.push('com:' + c.id); }); return out;
 }
+/* commerciaux BBL rattachés directement à un portefeuille (champ « pf » de leur fiche, facultatif) */
+function comsOfPf(pf) { return pf ? S.users.filter(function (u) { return u.role === 'COM' && u.status !== 'inactif' && u.pf === pf; }) : []; }
 function pfOf(a) { if (!a || a.role !== 'gest') return null; var u = user(a.ref); return u && u.role === 'GEST' && u.status !== 'inactif' && u.pf && (S.portfolios || []).some(function (p) { return p.id === u.pf; }) ? u.pf : null; }
 var pfOrgIds = function (pf) { return pf ? S.orgs.filter(function (o) { return o.type !== 'BBL' && o.pf === pf; }).map(function (o) { return o.id; }) : []; };
 var pfById = function (id) { return (S.portfolios || []).find(function (p) { return p.id === id; }); };
@@ -1605,12 +1609,21 @@ Object.assign(CMD, {
     if ((o.pf || null) === pf) return { msg: 'Inchangé' }; var old = o.pf || null; o.pf = pf; audit('Habilitation : ' + o.name + ' rattaché au portefeuille ' + (pf || 'aucun') + ' (ancien : ' + (old || 'aucun') + ')');
     (old ? gestsOf(old) : []).concat(pf ? gestsOf(pf) : []).forEach(function (u) { notify(u.id, 'Portefeuille modifié', o.name + (pf ? ' → ' + pfById(pf).name : ' retiré')); }); return { msg: 'Rattachement enregistré (droits appliqués immédiatement)' }; },
   staffCreate: function (p, a) { needRole(a, ['manager']); must(p.kind === 'GEST' || p.kind === 'GSEN', 'Profil invalide.'); var name = str(p.name, 60); must(name, 'Nom obligatoire.');
-    var pf = p.kind === 'GEST' ? (p.pf || null) : null; if (pf) must(pfById(pf), 'Portefeuille introuvable.'); var pre = p.kind === 'GEST' ? 'g' : 'gs'; var n = 1; while (user(pre + n)) n++;
+    var pf = p.kind === 'GEST' ? (p.pf || null) : null; if (pf) must(pfById(pf), 'Portefeuille introuvable.');
+    var lk = p.kind === 'GEST' && (p.orgs !== undefined || p.coms !== undefined) ? linkTargets(p.orgs, p.coms) : null; if (lk && !pf) pf = newPf(name); // son portefeuille est créé avec sa fiche
+    var pre = p.kind === 'GEST' ? 'g' : 'gs'; var n = 1; while (user(pre + n)) n++;
     S.users.push({ id: pre + n, name: name, role: p.kind, org: 'dir', pf: pf, status: 'actif', phone: str(p.phone, 30), zone: str(p.zone, 80) }); if (p.kind === 'GEST') S.stock['gst:' + pre + n] = {};
-    audit('Habilitation : ' + (p.kind === 'GEST' ? 'gestionnaire' : 'gestionnaire senior') + ' « ' + name + ' » (' + pre + n + ') créé' + (pf ? ', portefeuille ' + pf : '')); return { id: pre + n, msg: 'Fiche créée (' + pre + n + ') : créez ensuite son compte de connexion' }; },
+    audit('Habilitation : ' + (p.kind === 'GEST' ? 'gestionnaire' : 'gestionnaire senior') + ' « ' + name + ' » (' + pre + n + ') créé' + (pf ? ', portefeuille ' + pf : '')); if (lk) linkTo(user(pre + n), lk); return { id: pre + n, msg: 'Fiche créée (' + pre + n + ') : créez ensuite son compte de connexion' }; },
   pfAssignGest: function (p, a) { needRole(a, ['manager']); var u = user(p.user); must(u && u.role === 'GEST', 'Gestionnaire introuvable.'); var pf = p.pf || null; if (pf) must(pfById(pf), 'Portefeuille introuvable.');
     if ((u.pf || null) === pf) return { msg: 'Inchangé' }; var old = u.pf || 'aucun'; u.pf = pf; audit('Habilitation : portefeuille de ' + u.name + ' : ' + old + ' → ' + (pf || 'aucun'));
     notify(u.id, 'Portefeuille attribué', pf ? pfById(pf).name : 'aucun portefeuille'); return { msg: 'Portefeuille attribué (droits appliqués immédiatement, y compris aux sessions ouvertes)' }; },
+  /* rattachements d'une gestionnaire : distributeurs, partenaires et commerciaux BBL ajoutés à son portefeuille (créé au besoin) ou retirés */
+  gestLinks: function (p, a) { needRole(a, ['manager']); var g = user(p.user); must(g && g.role === 'GEST' && g.status !== 'inactif', 'Gestionnaire introuvable.');
+    var add = linkTargets(p.orgs, p.coms), del = linkTargets(p.delOrgs, p.delComs);
+    if (!g.pf || !pfById(g.pf)) { g.pf = newPf(g.name); if (!add.length) return { msg: 'Portefeuille créé' }; }
+    var out = del.filter(function (x) { return x.pf === g.pf && add.indexOf(x) < 0; }); out.forEach(function (x) { x.pf = null; });
+    if (out.length) audit('Habilitation : retiré(s) de la gestionnaire ' + g.name + ' : ' + out.map(function (x) { return x.name; }).join(', '));
+    var n = linkTo(g, add); return { msg: n || out.length ? 'Rattachements enregistrés (appliqués immédiatement)' : 'Rattachements inchangés' }; },
   staffToggle: function (p, a) { needRole(a, ['manager']); var u = user(p.user); must(u && (u.role === 'GEST' || u.role === 'GSEN'), 'Gestionnaire introuvable.'); u.status = u.status === 'inactif' ? 'actif' : 'inactif';
     audit('Habilitation : ' + u.name + ' ' + u.status); return { msg: u.name + ' : ' + u.status }; },
   /* rattachements d'une structure : commercial BBL (supervision commerciale) ET gestionnaire (fourniture du stock), tous deux obligatoires */
@@ -1639,6 +1652,25 @@ Object.assign(CMD, {
     if (u.role === 'COM') must(!orgs.length || p.force, 'Ce commercial supervise encore ' + orgs.length + ' structure(s) : ' + orgs.join(', ') + '. Rattachez-les d’abord à un autre commercial BBL.');
     u.status = 'inactif'; audit('Habilitation : fiche ' + u.name + ' (' + u.id + ') archivée à la suppression de son compte'); return { quiet: true, orgs: orgs }; }
 });
+/* fiches à rattacher à une gestionnaire : tout est contrôlé avant la moindre écriture */
+function linkTargets(orgs, coms) {
+  must((orgs === undefined || Array.isArray(orgs)) && (coms === undefined || Array.isArray(coms)), 'Rattachements invalides.'); var out = [];
+  var put = function (x) { if (out.indexOf(x) < 0) out.push(x); };
+  (orgs || []).forEach(function (id) { var o = org(id); must(o && o.type !== 'BBL', 'Structure introuvable.'); put(o); });
+  (coms || []).forEach(function (id) { var c = user(id); must(c && c.role === 'COM' && c.status !== 'inactif', 'Commercial BBL introuvable.'); put(c); }); return out;
+}
+/* portefeuille au nom de la gestionnaire (« Océane », « Océane 2 »… si le nom est déjà pris) */
+function newPf(name) { S.portfolios = S.portfolios || []; var used = function (x) { return S.portfolios.some(function (z) { return z.name.toLowerCase() === x.toLowerCase(); }); };
+  var nm = name, k = 2; while (used(nm)) nm = name + ' ' + k++; var n = S.portfolios.length + 1; while (pfById('PF' + n)) n++;
+  S.portfolios.push({ id: 'PF' + n, name: nm, created: now() }); audit('Portefeuille PF' + n + ' « ' + nm + ' » créé'); return 'PF' + n; }
+function linkTo(g, list) {
+  var ch = list.filter(function (x) { return (x.pf || null) !== g.pf; }); if (!ch.length) return 0; var old = {};
+  var txt = ch.map(function (x) { if (x.pf) { (old[x.pf] = old[x.pf] || []).push(x.name); } return x.name + ' (ancien : ' + (x.pf ? (pfById(x.pf) || {}).name || x.pf : 'aucun') + ')'; });
+  ch.forEach(function (x) { x.pf = g.pf; if (x.role === 'COM') notify(x.id, 'Gestionnaire de rattachement', g.name); });
+  Object.keys(old).forEach(function (pf) { gestsOf(pf).forEach(function (u) { notify(u.id, 'Portefeuille modifié', old[pf].join(', ') + ' → ' + pfById(g.pf).name); }); });
+  gestsOf(g.pf).forEach(function (u) { notify(u.id, 'Portefeuille modifié', 'Rattaché(s) : ' + ch.map(function (x) { return x.name; }).join(', ')); });
+  audit('Habilitation : rattaché(s) à la gestionnaire ' + g.name + ' : ' + txt.join(', ')); return ch.length;
+}
 /* gestionnaire choisi pour une structure : actif, avec un portefeuille (la structure rejoint ce portefeuille) */
 function gestForLink(id) { var g = user(id); must(g && g.role === 'GEST' && g.status !== 'inactif', 'Gestionnaire de rattachement obligatoire (c’est lui qui fournit le stock).');
   must(g.pf && pfById(g.pf), 'Ce gestionnaire n’a pas de portefeuille : attribuez-lui d’abord un portefeuille (Paramètres › Comptes).'); return g; }
@@ -1652,7 +1684,7 @@ function gestParts(st, a, R, done, setV) {
   var v = blankState(st.demo); setV(v); v.v = st.v; v.params = st.params; v.products = st.products; v.created = st.created; v.role = 'gest';
   v.portfolios = (st.portfolios || []).filter(function (p) { return p.id === pf; });
   v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
-  var refs = {}; v.orgs.forEach(function (o) { if (o.com) refs[o.com] = 1; });
+  var refs = {}; v.orgs.forEach(function (o) { if (o.com) refs[o.com] = 1; }); comsOfPf(pf).forEach(function (u) { refs[u.id] = 1; });
   v.users = st.users.filter(function (u) { return u.id === 'mgr1' || u.id === a.ref || refs[u.id] || cdis.indexOf(u.id) >= 0 || (u.role === 'GEST' && pf && u.pf === pf); });
   R.colls.pdvs = { f: function (p) { return PV(p.id); } }; R.colls.contracts = { f: function (c) { return O(c.org); } }; R.colls.attachHist = { f: function (h) { return O(h.org); } };
   v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
@@ -1728,4 +1760,4 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { runComma
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
   upgrade71: upgrade71, SCHEMA: SCHEMA, VIS_PHOTO_MSG: VIS_PHOTO_MSG, vsGet: vsGet, visKpis: visKpis, visOrderProposal: visOrderProposal, pdvVisState: pdvVisState, hoursOf: hoursOf, hoursTable: hoursTable, periodRange: periodRange, hhmm: hhmm,
-  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, suppliersOf: suppliersOf, clientsOf: clientsOf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };
+  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, suppliersOf: suppliersOf, clientsOf: clientsOf, comsOfPf: comsOfPf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };
