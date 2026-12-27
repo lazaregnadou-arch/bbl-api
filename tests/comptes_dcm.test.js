@@ -92,7 +92,7 @@ test('gestionnaire : rattachements cochés à la création (commerciaux, partena
   const c = await as('com.seul', cpw); assert.ok((await c.req('state')).body.state.users.some(u => u.id === gid && u.pf === pf));
   const lines = [{ sku: st.products[0].sku, units: 10 * st.products[0].upp }], cmd = async (who, c, payload) => { const z = await who.req('cmd', { cmd: c, payload }); assert.equal(z.status, 200, c + ' ' + JSON.stringify(z.body)); };
   await cmd(a, 'mvRequest', { from: 'dir', to: 'gst:' + gid, lines }); const m0 = (await a.req('state')).body.state.moves.find(m => m.to === 'gst:' + gid).id;
-  await cmd(a, 'mvApprove', { id: m0 }); await cmd(a, 'mvShip', { id: m0 }); await cmd(g, 'mvReceive', { id: m0, got: [lines[0].units] });
+  await cmd(a, 'mvApprove', { id: m0 }); await cmd(g, 'mvReceive', { id: m0, got: [lines[0].units] });
   r = await c.req('cmd', { cmd: 'mvRequest', payload: { type: 'Approvisionnement', to: 'com:' + cid, lines: [{ sku: st.products[0].sku, units: st.products[0].upp }] } }); assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok((await g.req('state')).body.state.moves.some(m => m.from === 'gst:' + gid && m.to === 'com:' + cid));
   // seul le DCM rattache ; retrait appliqué immédiatement

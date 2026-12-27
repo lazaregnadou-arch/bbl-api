@@ -47,3 +47,11 @@ après toute modification, copier le fichier dans le frontend et redéployer les
 le frontend affiche un avertissement si la sienne diffère.
 
 Historique complet du projet (avant séparation) : dépôt bbl-energy.
+
+## Circuit des stocks
+
+1. La gestionnaire senior enregistre une entrée (n° de bon obligatoire) : en attente. Le DG et le DCM sont notifiés ; l'un des deux valide (Dépôt BBL crédité) ou rejette avec un motif.
+2. Elle approvisionne les gestionnaires depuis le Dépôt BBL : le stock est réservé, puis débité chez elle et crédité chez la gestionnaire à la confirmation de la réception (`mvReceive`). Un rejet (`mvDecline`, motif obligatoire) libère la réservation.
+3. Même mécanisme de la gestionnaire vers ses commerciaux, partenaires et distributeurs (champ `hand` du mouvement).
+
+Les livraisons aux PDV et les transferts entre structures gardent l'ancien circuit : validation, expédition, réception avec écart possible. Les envois approuvés avant cette version aussi.
