@@ -15,8 +15,8 @@ const sale = (S, d, sku, packs, price, x) => S.sales.push({ id: 'v' + S.sales.le
 
 test('fixer : DCM seulement, acteurs autorisés, valeurs contrôlées, CA calculé et figé, journal et notification', () => {
   const S = base(), ok = { id: 'com1', months: ['2026-12'], visites: 200, nouveaux: 10, qty: { 'BBL-TRB': 100, 'BBL-NRG-250': 50 }, ca: 999 };
-  for (const a of [{ role: 'commercial', ref: 'com1' }, { role: 'distributeur', ref: 'd1' }, { role: 'gest', ref: 'g' }, { role: 'dg', ref: 'x' }]) assert.throws(() => run('goalSet', ok, a), /autorisée/);
-  for (const [chg, re] of [[{ id: 'dir' }, /Choisissez/], [{ id: 'com2' }, /Choisissez/], [{ id: 'cdi1' }, /Choisissez/], [{ months: [] }, /Mois/], [{ months: ['2026-13'] }, /Mois/], [{ months: '2026-12' }, /Mois/], [{ visites: -1 }, /invalide/], [{ nouveaux: 1.5 }, /invalide/], [{ qty: { X: 3 } }, /inconnu/], [{ qty: { 'BBL-TRB': 'abc' } }, /invalide/], [{ visites: 0, nouveaux: 0, qty: {} }, /au moins un/]]) assert.throws(() => run('goalSet', { ...ok, ...chg }, M), re, JSON.stringify(chg));
+  for (const a of [{ role: 'commercial', ref: 'com1' }, { role: 'distributeur', ref: 'd1' }, { role: 'gest', ref: 'g' }, { role: 'dg', ref: 'x' }]) assert.throws(() => run('goalSet', ok, a), /autorisée|vos commerciaux/);
+  for (const [chg, re] of [[{ id: 'dir' }, /Choisissez/], [{ id: 'com2' }, /Choisissez/], [{ months: [] }, /Mois/], [{ months: ['2026-13'] }, /Mois/], [{ months: '2026-12' }, /Mois/], [{ visites: -1 }, /invalide/], [{ nouveaux: 1.5 }, /invalide/], [{ qty: { X: 3 } }, /inconnu/], [{ qty: { 'BBL-TRB': 'abc' } }, /invalide/], [{ visites: 0, nouveaux: 0, qty: {} }, /au moins un/]]) assert.throws(() => run('goalSet', { ...ok, ...chg }, M), re, JSON.stringify(chg));
   run('goalSet', ok, M); const g = E.goalOf('com1', '2026-12'); assert.equal(g.ca, 100 * 7500 + 50 * 9000, 'le CA envoyé est ignoré');
   run('productUpdate', { sku: 'BBL-TRB', cess: 6200, pv: 8000 }, M); assert.equal(E.goalOf('com1', '2026-12').ca, 1200000, 'un changement de prix ne modifie pas un objectif déjà fixé');
   assert.ok(S.audit.some(l => /Objectifs mensuels de Koffi/.test(l.what))); assert.ok(S.notifs.some(n => n.to === 'com1' && /objectifs/.test(n.title)));
@@ -38,15 +38,49 @@ test('suivi : objectif, réalisé, R/O, reste, moyennes par jour ; commercial et
   v('com1', '2026-11-01'); v('com1', '2026-11-30'); v('com1', '2026-12-01'); v('com1', '2026-11-04', { status: 'contestée' }); v('com1', '2026-11-05', { open: true }); v('cdi1', '2026-11-04'); v('org:d1', '2026-11-04');
   S.pdvs.push({ id: 'a', com: 'com1', org: 'd1', created: at('2026-11-03'), firstSale: at('2026-11-03') }, { id: 'b', com: 'com1', org: 'dir', created: at('2026-11-03'), firstSale: null }, { id: 'c', com: 'com1', org: 'd1', created: at('2026-10-03'), firstSale: at('2026-11-03') });
   const row = (R, k) => R.rows.find(r => r.k === k), C = E.goalReport('com1', ['2026-11'], T), D = E.goalReport('d1', ['2026-11'], T);
-  assert.equal(C.days, 30); assert.equal(C.done, 10);
-  assert.deepEqual(row(C, 'visites'), { k: 'visites', label: 'Visites terrain', unit: '', obj: 60, real: 2, ro: 3.3, left: 58, objDay: 2, realDay: 0.2 });
-  assert.equal(row(C, 'nouveaux').real, 1); assert.equal(row(C, 'ca').real, 115000); assert.equal(row(C, 'ca').obj, 300000); assert.equal(row(C, 'q:BBL-TRB').real, 10); assert.equal(row(C, 'q:BBL-TRB').ro, 25); assert.equal(row(C, 'q:BBL-NRG-250').ro, null);
+  // novembre 2026 : 25 jours d'activité (lundi-samedi), 8 écoulés au mardi 10
+  const x = row(C, 'ca'); assert.equal(x.days, 25); assert.equal(x.done, 8); assert.equal(x.obj, 300000); assert.equal(x.objDay, 12000); assert.equal(x.objWeek, 72000); assert.equal(x.cum, 96000); assert.equal(x.real, 115000);
+  assert.equal(x.ro, 119.79); assert.equal(x.gap, 19000); assert.equal(x.left, 185000); assert.equal(x.realDay, 14375); assert.equal(x.needDay, 185000 / 17); assert.equal(x.trend, 359375); assert.equal(x.trendRo, 119.79);
+  assert.equal(row(C, 'visites').real, 2); assert.equal(row(C, 'nouveaux').real, 1); assert.equal(row(C, 'q:BBL-TRB').real, 10); assert.equal(row(C, 'q:BBL-NRG-250').ro, null);
   assert.equal(row(D, 'ca').real, 70000); assert.equal(row(D, 'visites').real, 2); assert.equal(row(D, 'nouveaux').real, 1);
   // trimestre : un seul mois fixé → seul ce mois est compté ; deux mois fixés → somme
   const Q = ['2026-10', '2026-11', '2026-12']; let R = E.goalReport('d1', Q, T); assert.equal(R.fixed, 1); assert.equal(row(R, 'ca').real, 70000);
-  run('goalSet', { id: 'd1', months: ['2026-10'], visites: 10, qty: { 'BBL-TRB': 60 } }, M); R = E.goalReport('d1', Q, T); assert.equal(row(R, 'packs').obj, 100); assert.equal(row(R, 'packs').real, 109); assert.equal(row(R, 'packs').left, 0); assert.equal(R.days, 61); assert.equal(R.done, 41);
-  const F = E.goalReport('d1', ['2027-03'], T); assert.equal(F.done, 0); assert.equal(row(F, 'ca').realDay, 0);
-  assert.equal(E.caGoal('d1', at('2026-11-01') - 36e6, at('2026-11-16') - 36e6), 150000, 'prorata pour les rapports');
+  run('goalSet', { id: 'd1', months: ['2026-10'], visites: 10, qty: { 'BBL-TRB': 60 } }, M); R = E.goalReport('d1', Q, T); const q = row(R, 'packs'); assert.equal(q.obj, 100); assert.equal(q.real, 109); assert.equal(q.left, 0); assert.equal(q.cum, 60 + 40 * 8 / 25); assert.equal(q.months, 2);
+  const O = row(E.goalReport('d1', ['2026-10'], T), 'packs'); assert.equal(O.over, true); assert.equal(O.needDay, null); assert.equal(O.trend, 99);
+  const F = row(E.goalReport('d1', ['2027-03'], T), 'ca'); assert.equal(F.done, 0); assert.equal(F.realDay, 0); assert.equal(F.trend, null); assert.equal(F.ro, null);
+  assert.equal(E.caGoal('d1', Date.parse('2026-11-01'), Date.parse('2026-11-16')), 300000 * 12 / 25, 'prorata pour les rapports');
+  // jours d'activité réglables par le DCM
+  assert.throws(() => run('workDaysSave', { days: [1] }, { role: 'commercial', ref: 'com1' }), /autorisée/); assert.throws(() => run('workDaysSave', { days: [9] }, M), /au moins un/);
+  run('workDaysSave', { days: [0, 1, 2, 3, 4, 5, 6] }, M); assert.equal(row(E.goalReport('d1', ['2026-11'], T), 'ca').days, 30);
+});
+
+test('code couleur : vert ≥ 100, orange 95 à 99,99, rouge < 95', () => {
+  for (const [r, o, c] of [[100, 100, 'vert'], [130, 100, 'vert'], [99.999, 100, 'orange'], [95, 100, 'orange'], [94.999, 100, 'rouge'], [0, 100, 'rouge'], [5, 0, '']]) assert.equal(E.roColor(E.roOf(r, o)), c, r + '/' + o);
+});
+
+test('commerciaux de structure, consolidation sans double compte, courbes', () => {
+  const S = base(), T = at('2026-11-10'), mo = ['2026-11'], D1 = { role: 'distributeur', ref: 'd1' }; S.users.push({ id: 'cdi2', name: 'Zoé', role: 'CDI', org: 'p1' });
+  run('goalSet', { id: 'cdi1', months: mo, visites: 25, qty: { 'BBL-TRB': 25 } }, D1); assert.ok(S.notifs.some(n => n.to === 'cdi1'));
+  for (const id of ['cdi2', 'd1', 'com1', 'p1']) assert.throws(() => run('goalSet', { id, months: mo, visites: 5 }, D1), /un de vos commerciaux/);
+  assert.throws(() => run('goalSet', { id: 'cdi1', months: mo, visites: 5 }, { role: 'cdi', ref: 'cdi1' }), /autorisée/);
+  for (const id of ['com1', 'd1', 'p1']) run('goalSet', { id, months: mo, qty: { 'BBL-TRB': 50 } }, M);
+  sale(S, '2026-11-02', 'BBL-TRB', 10, 7000, { seller: 'org:d1', agent: 'cdi1' }); sale(S, '2026-11-03', 'BBL-TRB', 4, 7000, { seller: 'org:d1' }); sale(S, '2026-11-10', 'BBL-TRB', 5, 7000, { seller: 'org:p1', agent: 'cdi2' }); sale(S, '2026-11-04', 'BBL-TRB', 2, 7000, { seller: 'com:com1' });
+  S.pdvs.push({ id: 'a', com: 'com1', org: 'd1', createdBy: 'cdi1', created: at('2026-11-03'), firstSale: at('2026-11-03') });
+  const v = (ids, k) => E.goalReport(ids, mo, T).rows.find(r => r.k === k).real;
+  assert.equal(v('cdi1', 'packs'), 10); assert.equal(v('cdi1', 'nouveaux'), 1); assert.equal(v('d1', 'packs'), 14, 'ventes du commercial comprises une seule fois'); assert.equal(v(['p1', 'd1'], 'packs'), 19); assert.equal(v('com1', 'packs'), 21);
+  assert.deepEqual(E.goalKids('com1'), { orgs: ['d1', 'p1'], team: [] }); assert.deepEqual(E.goalKids('p1'), { orgs: ['d1'], team: ['cdi2'] }); assert.deepEqual(E.goalKids('cdi1'), { orgs: [], team: [] });
+  const s = st => E.goalSeries('com1', mo, 'packs', st, T), sum = (L, k) => Math.round(L.reduce((a, x) => a + (x[k] || 0), 0) * 1e6) / 1e6;
+  assert.equal(s('jour').length, 30); assert.equal(s('jour')[1].real, 10); assert.equal(s('jour')[0].obj, 0, 'dimanche'); assert.equal(s('jour')[10].real, null, 'à venir'); assert.equal(sum(s('jour'), 'obj'), 50); assert.equal(sum(s('semaine'), 'real'), 21); assert.equal(sum(s('semaine'), 'obj'), 50); assert.equal(s('cumul')[9].real, 21); assert.equal(Math.round(s('cumul')[29].obj), 50);
+  assert.equal(E.goalSeries('com1', E.goalMonths('annee', '2026-11'), 'visites', 'semaine', T).every(x => x.b > x.a), true);
+  // visibilité : chacun voit son périmètre, et le calcul donne le même résultat sur son téléphone
+  for (const g of ['visites']) S.visits.push({ id: 'w1', by: 'cdi1', pdv: 'a', ts: at('2026-11-04'), status: 'valide', gps: { lat: 1 } }, { id: 'w2', by: 'cdi2', pdv: 'a', ts: at('2026-11-04'), status: 'valide' });
+  const full = {}; ['com1', 'd1', 'p1', 'cdi1', 'cdi2'].forEach(id => { full[id] = JSON.stringify(E.goalReport(id, mo, T)); });
+  const see = { 'commercial:com1': ['com1', 'd1', 'p1', 'cdi1', 'cdi2'], 'partenaire:p1': ['p1', 'cdi2', 'd1', 'cdi1'], 'distributeur:d1': ['d1', 'cdi1'], 'cdi:cdi1': ['cdi1'] };
+  run('goalSet', { id: 'cdi2', months: mo, visites: 9 }, M); full.cdi2 = JSON.stringify(E.goalReport('cdi2', mo, T));
+  for (const [w, ids] of Object.entries(see)) { const [role, ref] = w.split(':'); E.bindState(S); const V = JSON.parse(JSON.stringify(E.viewFor(S, { role, ref })));
+    assert.deepEqual(Object.keys(V.targets).sort(), ids.slice().sort(), w); if (role === 'partenaire') assert.ok(!V.visits.find(x => x.id === 'w1').gps, 'pas de position GPS des équipes du distributeur');
+    E.bindState(V); ids.forEach(id => assert.equal(JSON.stringify(E.goalReport(id, mo, T)), full[id], w + ' → ' + id)); }
+  E.bindState(S);
 });
 
 test('anciens objectifs utilisés tant que rien n’est fixé ; confidentialité des objectifs', () => {
