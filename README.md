@@ -26,6 +26,21 @@ L'interface est dans le dépôt **bbl-energy-frontend** (site statique) ; elle a
    directement l'une par l'autre ne fonctionnent pas : le cookie de connexion serait bloqué (iPhone notamment).
    **Avec un domaine** plus tard : `api.mondomaine.ci` + `app.mondomaine.ci`, et `FRONTEND_ORIGIN=https://app.mondomaine.ci`.
 
+## Copie intégrale de la base
+Chaque jour, `DATA_DIR/backups/bbl-complet-*.json.gz` (comptes, photos, rapports, journal) : une ligne JSON par enregistrement, écrite par
+petits lots (mémoire bornée). Les `DB_BACKUP_KEEP` dernières copies sont gardées sur le disque : prévoir sa taille selon le volume de photos,
+et télécharger régulièrement une copie hors de l'hébergeur (Paramètres › copie intégrale).
+Restauration, serveur arrêté : `node src/server.js --restaurer-complet <fichier> --force` (anciennes copies acceptées).
+
+## Recouvrement auprès des PDV (schéma 75)
+Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en attente (`wait`) ; reste dû = `amount − paid`. Un recouvrement
+(`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` (DCM).
+Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
+
+## Demandes en attente de stock
+La part demandée au-delà du stock (`wait` dans `visitFinish` et `sale`, ou `demandCreate`) est rangée dans `orders` avec `demand: true` : ni vente,
+ni réservation. `demandServe` vend ce qui est disponible (à payer par le PDV) et laisse le reste en attente ; livraison refusée = demande remise en attente.
+
 ## Moteur partagé
 `shared/engine.js` existe en **deux copies identiques** (ce dépôt et bbl-energy-frontend). Ce dépôt est la référence :
 après toute modification, copier le fichier dans le frontend et redéployer les deux. `/api/health` publie l'empreinte du moteur ;

@@ -7,6 +7,10 @@
    Variables : DATABASE_URL (postgres://utilisateur:motdepasse@hôte:5432/base), DB_SCHEMA (optionnel), PGSSL=1 (TLS).
 */
 'use strict';
+const fs = require('node:fs');
+const zlib = require('node:zlib');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const pg = require('pg');
 
 const BIGINT = 20;
@@ -82,22 +86,69 @@ function createDb(opts) {
   /* ---------- copie intégrale (comptes, photos, rapports, journal compris) et restauration de cette copie ---------- */
   const FULL_TABLES = ['users', 'commands', 'photos', 'reports', 'report_reads', 'report_runs', 'snapshots', 'bbl_meta', 'bbl_docs', 'bbl_rows'];
   const BYTEA = { photos: ['data'], snapshots: ['data'] }, JSONC = { bbl_meta: ['layout'], bbl_docs: ['data'], bbl_rows: ['data'] };
-  async function exportAll() {
-    const out = { app: 'bbl-energy', format: 'pg-1', exported: new Date().toISOString(), tables: {} };
-    await tx(async c => { await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'); // image cohérente de toutes les tables
-      for (const t of FULL_TABLES) { const r = await c.query('SELECT * FROM ' + t); out.tables[t] = r.rows.map(row => { (BYTEA[t] || []).forEach(k => { if (row[k]) row[k] = row[k].toString('base64'); }); return row; }); } });
-    return out;
+  /* Format pg-2 : une ligne JSON par enregistrement, écrite et relue par petits lots — la mémoire utilisée ne dépend pas du volume de photos
+     (l'ancien format pg-1, un seul objet JSON, échouait au-delà de quelques centaines de Mo ; ses copies restent restaurables).
+       ligne 1 : { app, format, exported } · puis { t: table, r: enregistrement } · dernière ligne : { end: true, counts } (copie complète). */
+  const LOT = { photos: 20, snapshots: 5 }, LOT_DEF = 500;
+  async function* exportLines() {
+    const c = await pool.connect(); let failed = null;
+    try {
+      await c.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); // image cohérente de toutes les tables
+      yield JSON.stringify({ app: 'bbl-energy', format: 'pg-2', exported: new Date().toISOString() }) + '\n';
+      const counts = {};
+      for (const t of FULL_TABLES) {
+        counts[t] = 0; await c.query('DECLARE copie NO SCROLL CURSOR FOR SELECT * FROM ' + t);
+        for (;;) {
+          const rows = (await c.query('FETCH ' + (LOT[t] || LOT_DEF) + ' FROM copie')).rows; if (!rows.length) break;
+          for (const row of rows) { (BYTEA[t] || []).forEach(k => { if (row[k]) row[k] = row[k].toString('base64'); }); counts[t]++; yield JSON.stringify({ t, r: row }) + '\n'; }
+        }
+        await c.query('CLOSE copie');
+      }
+      yield JSON.stringify({ end: true, counts }) + '\n';
+    } catch (e) { failed = e; throw e; }
+    finally { try { await c.query('ROLLBACK'); } catch (e) { failed = failed || e; } c.release(failed || undefined); }
   }
-  async function importAll(dump) {
-    if (!dump || dump.format !== 'pg-1' || !dump.tables) throw new Error('Copie intégrale illisible (format attendu : pg-1).');
+  /* copie intégrale compressée : écrite sous un nom provisoire, renommée seulement une fois complète */
+  async function exportToFile(file) {
+    const tmp = file + '.partiel';
+    try { await pipeline(Readable.from(exportLines()), zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 })); fs.renameSync(tmp, file); }
+    catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  }
+  async function* linesOf(file) {
+    const src = fs.createReadStream(file), gz = src.pipe(zlib.createGunzip()); src.on('error', e => gz.destroy(e)); gz.setEncoding('utf8');
+    let parts = [];
+    try {
+      for await (const chunk of gz) { let from = 0, i;
+        while ((i = chunk.indexOf('\n', from)) >= 0) { parts.push(chunk.slice(from, i)); yield parts.join(''); parts = []; from = i + 1; }
+        if (from < chunk.length) parts.push(chunk.slice(from)); }
+      if (parts.length) yield parts.join('');
+    } finally { src.destroy(); }
+  }
+  async function insertBatch(c, t, rows) {
+    if (!rows.length) return; const cols = Object.keys(rows[0]), vals = [], ph = [];
+    rows.forEach(row => { ph.push('(' + cols.map(col => { let v = row[col]; if ((BYTEA[t] || []).includes(col) && v != null) v = Buffer.from(v, 'base64'); else if ((JSONC[t] || []).includes(col)) v = JSON.stringify(v === undefined ? null : v); else if (v !== null && typeof v === 'object') v = JSON.stringify(v); vals.push(v); return '$' + vals.length; }).join(',') + ')'); });
+    await c.query('INSERT INTO ' + t + '(' + cols.map(x => '"' + x + '"').join(',') + ') VALUES ' + ph.join(','), vals);
+  }
+  /* restauration (formats pg-2 et pg-1) dans UNE transaction : copie illisible ou tronquée → la base reste inchangée */
+  async function importFile(file) {
+    const bad = () => new Error('Copie intégrale illisible ou incomplète. Aucune donnée modifiée.');
     await tx(async c => {
       await c.query('TRUNCATE ' + FULL_TABLES.join(', ') + ', sessions, login_fail RESTART IDENTITY CASCADE');
-      for (const t of FULL_TABLES) {
-        const rows = dump.tables[t] || []; if (!rows.length) continue; const cols = Object.keys(rows[0]);
-        for (let i = 0; i < rows.length; i += 500) { const part = rows.slice(i, i + 500); const vals = [], ph = [];
-          part.forEach(row => { ph.push('(' + cols.map(col => { let v = row[col]; if ((BYTEA[t] || []).includes(col) && v != null) v = Buffer.from(v, 'base64'); else if ((JSONC[t] || []).includes(col)) v = JSON.stringify(v === undefined ? null : v); else if (v !== null && typeof v === 'object') v = JSON.stringify(v); vals.push(v); return '$' + vals.length; }).join(',') + ')'); });
-          await c.query('INSERT INTO ' + t + '(' + cols.map(x => '"' + x + '"').join(',') + ') VALUES ' + ph.join(','), vals); }
+      const counts = {}; let first = true, old = false, end = null, table = null, batch = [];
+      const flush = async () => { const rows = batch; batch = []; if (rows.length) await insertBatch(c, table, rows); };
+      for await (const line of linesOf(file)) {
+        if (!line) continue; if (end || old) throw bad();
+        const o = JSON.parse(line);
+        if (first) { first = false; if (!o || o.app !== 'bbl-energy') throw bad();
+          if (o.format === 'pg-1' && o.tables) { old = true; for (const t of FULL_TABLES) { const rows = o.tables[t] || [], n = LOT[t] || LOT_DEF; for (let i = 0; i < rows.length; i += n) await insertBatch(c, t, rows.slice(i, i + n)); } }
+          else if (o.format !== 'pg-2') throw bad();
+          continue; }
+        if (o.end) { await flush(); end = o; continue; }
+        if (!FULL_TABLES.includes(o.t) || !o.r) throw bad();
+        if (o.t !== table) { await flush(); table = o.t; }
+        batch.push(o.r); counts[table] = (counts[table] || 0) + 1; if (batch.length >= (LOT[table] || LOT_DEF)) await flush();
       }
+      if (!old && (!end || FULL_TABLES.some(t => (end.counts[t] || 0) !== (counts[t] || 0)))) throw bad();
       await c.query("SELECT setval(pg_get_serial_sequence('users','id'), GREATEST((SELECT COALESCE(MAX(id),0) FROM users), 1))");
       await c.query("SELECT setval(pg_get_serial_sequence('commands','id'), GREATEST((SELECT COALESCE(MAX(id),0) FROM commands), 1))");
     });
@@ -105,10 +156,11 @@ function createDb(opts) {
 
   /* ---------- état métier ---------- */
   async function loadState() {
-    const meta = await one('SELECT version, layout, next_key FROM bbl_meta WHERE id=1'); if (!meta) return null;
-    const docs = new Map((await all('SELECT key, data FROM bbl_docs')).map(r => [r.key, r.data]));
-    const rows = await all('SELECT coll, k, ord, data FROM bbl_rows ORDER BY coll, ord, k');
-    return { version: meta.version, layout: meta.layout, nextKey: meta.next_key, docs, rows };
+    return tx(async c => { await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'); // version, documents et lignes lus au même instant
+      const meta = (await c.query('SELECT version, layout, next_key FROM bbl_meta WHERE id=1')).rows[0]; if (!meta) return null;
+      const docs = new Map((await c.query('SELECT key, data FROM bbl_docs')).rows.map(r => [r.key, r.data]));
+      const rows = (await c.query('SELECT coll, k, ord, data FROM bbl_rows ORDER BY coll, ord, k')).rows;
+      return { version: meta.version, layout: meta.layout, nextKey: meta.next_key, docs, rows }; });
   }
   async function insertRows(c, coll, rows) {
     for (let i = 0; i < rows.length; i += CHUNK) {
@@ -117,9 +169,16 @@ function createDb(opts) {
         [coll, part.map(r => r.k), part.map(r => r.ord), part.map(r => JSON.stringify(r.data === undefined ? null : r.data))]);
     }
   }
-  /* écrit un jeu de changements (tracker.commit / tracker.adopt) + la ligne de journal, dans UNE transaction */
-  async function writeChanges(ch, version, nextKey, journal) {
+  /* écrit un jeu de changements (tracker.commit / tracker.adopt) + la ligne de journal, dans UNE transaction.
+     « expected » : version sur laquelle ces changements ont été calculés (null = base sans état métier). Si une autre instance du serveur a
+     écrit entre-temps, rien n'est enregistré (erreur « conflict ») : ses données ne sont jamais écrasées. */
+  async function writeChanges(ch, expected, version, nextKey, journal) {
     return tx(async c => {
+      // en premier : verrouille bbl_meta, une seconde instance attend ici la fin de cette transaction puis constate le changement de version
+      const r = expected === null
+        ? await c.query('INSERT INTO bbl_meta(id, version, layout, next_key, updated) VALUES(1, $1, $2, $3, $4) ON CONFLICT (id) DO NOTHING', [version, JSON.stringify(ch.layout), nextKey, Date.now()])
+        : await c.query('UPDATE bbl_meta SET version=$1, next_key=$2, updated=$3, layout=COALESCE($4::json, layout) WHERE id=1 AND version=$5', [version, nextKey, Date.now(), ch.layout ? JSON.stringify(ch.layout) : null, expected]);
+      if (!r.rowCount) { const e = new Error('Écriture refusée : la base a été modifiée par une autre instance du serveur (version attendue : ' + (expected === null ? 'aucune' : expected) + ').'); e.conflict = true; throw e; }
       if (ch.full) {
         await c.query('DELETE FROM bbl_rows'); await c.query('DELETE FROM bbl_docs');
         for (const coll of Object.keys(ch.colls)) await insertRows(c, coll, ch.colls[coll]);
@@ -139,16 +198,12 @@ function createDb(opts) {
           else await c.query('INSERT INTO bbl_docs(key, data) VALUES($1, $2) ON CONFLICT (key) DO UPDATE SET data = excluded.data', [key, JSON.stringify(ch.docs[key])]);
         }
       }
-      const layout = ch.layout;
-      if (layout) await c.query('INSERT INTO bbl_meta(id, version, layout, next_key, updated) VALUES(1, $1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET version=excluded.version, layout=excluded.layout, next_key=excluded.next_key, updated=excluded.updated',
-        [version, JSON.stringify(layout), nextKey, Date.now()]);
-      else { const r = await c.query('UPDATE bbl_meta SET version=$1, next_key=$2, updated=$3 WHERE id=1', [version, nextKey, Date.now()]); if (!r.rowCount) throw new Error('bbl_meta absente'); }
       if (journal) await c.query('INSERT INTO commands(version, ts, user_id, login, cmd, payload, ok, error, ip) VALUES($1,$2,$3,$4,$5,$6,TRUE,NULL,$7)',
         [version, Date.now(), journal.userId, journal.login, journal.cmd, journal.payload, journal.ip]);
     });
   }
 
-  return { pool, q, one, all, tx, migrateSchema, dropSchema, wipeState, exportAll, importAll, loadState, writeChanges, close: () => pool.end() };
+  return { pool, q, one, all, tx, migrateSchema, dropSchema, wipeState, exportToFile, importFile, loadState, writeChanges, close: () => pool.end() };
 }
 
 module.exports = { createDb };
