@@ -64,15 +64,15 @@ test('R7 — pdvMatch : même téléphone, même position + nom proche, photo re
 });
 
 test('R7 — pdvCreate pendant la visite : doublon sûr refusé sans confirmation, empreinte photo conservée', () => {
-  const p = { name: 'Maquis Le Baobab', tel: '0708091011', commune: 'Cocody', org: 'd1', city: 'Abidjan' };
+  const p = { type: 'Maquis', name: 'Maquis Le Baobab', tel: '0708091011', commune: 'Cocody', org: 'd1', city: 'Abidjan' };
   assert.throws(() => run('pdvCreate', p, C1), /existe déjà : Maquis Le Baobab/);
   const r = run('pdvCreate', Object.assign({}, p, { confirmNew: true, phash: 'abcdefabcdef0123' }), C1);
   const x = S.pdvs.find(z => z.id === r.id); assert.deepEqual(x.phash, ['abcdefabcdef0123']); assert.equal(x.com, 'com1');
   assert.ok(S.audit.some(a => /écartée par le commercial/.test(JSON.stringify(a))), 'le choix du commercial est journalisé');
   // commercial sans structure rattachée : jamais bloqué, le PDV est livré par BBL en direct ; une structure d'un autre commercial reste refusée
-  assert.throws(() => run('pdvCreate', { name: 'Nouveau', commune: 'Abobo', org: 'd1' }, C3), /Choisissez le distributeur/);
-  const rd = run('pdvCreate', { name: 'Kiosque Direct Abobo', commune: 'Abobo', org: 'dir' }, C3); const xd = S.pdvs.find(z => z.id === rd.id); assert.equal(xd.org, 'dir'); assert.equal(xd.com, C3.ref);
-  assert.throws(() => run('pdvCreate', { name: 'Nouveau', commune: 'Abobo', org: 'd2' }, C1), /Choisissez le distributeur/);
+  assert.throws(() => run('pdvCreate', { type: 'Boutique', name: 'Nouveau', commune: 'Abobo', org: 'd1' }, C3), /Choisissez le distributeur/);
+  const rd = run('pdvCreate', { type: 'Boutique', name: 'Kiosque Direct Abobo', commune: 'Abobo', org: 'dir' }, C3); const xd = S.pdvs.find(z => z.id === rd.id); assert.equal(xd.org, 'dir'); assert.equal(xd.com, C3.ref);
+  assert.throws(() => run('pdvCreate', { type: 'Boutique', name: 'Nouveau', commune: 'Abobo', org: 'd2' }, C1), /Choisissez le distributeur/);
 });
 
 test('R8 — commercial : voit ses structures et leur gestionnaire (consultation)', () => {

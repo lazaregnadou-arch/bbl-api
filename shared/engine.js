@@ -929,7 +929,7 @@ var CMD = {
   /* création d'un PDV : par le commercial BBL (visite, fiche) ou, depuis le formulaire de vente (arbitrage du 20/12/2026), par la structure
      elle-même (distributeur, partenaire, commercial externe) : le PDV est alors rattaché à SA structure, suivi par le commercial BBL de la
      structure, qui est notifié pour le vérifier à sa prochaine visite ; l'anti-doublon s'applique dans tous les cas. */
-  pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.');
+  pdvCreate: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var name = str(p.name, 80); must(name, 'Nom obligatoire.'); must(str(p.type), 'Choisissez le type de point de vente.');
     var bySt = a.role !== 'commercial', o;
     if (bySt) { o = orgOfActor(a); must(o, 'Organisation introuvable.'); must(o.com, 'Votre structure n’a pas de commercial BBL rattaché : contactez le DCM.'); }
     // commercial BBL : jamais bloqué faute de structure rattachée — le PDV est livré par l'une de SES structures ou directement par BBL
@@ -942,10 +942,15 @@ var CMD = {
     var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : p.type ? 'Autre' : 'Boutique', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
+    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
       x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
     S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
     if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
+  /* correction du type d'un PDV déjà enregistré : son commercial BBL ou le DCM ; ancien et nouveau type gardés au journal */
+  pdvType: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.');
+    must(PDV_TYPES.indexOf(p.type) >= 0, 'Choisissez un type dans la liste.'); must(p.type !== x.type, 'Ce PDV est déjà enregistré comme « ' + x.type + ' ».');
+    var old = x.type; x.type = p.type; audit('Type du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + old + ' → ' + x.type); if (isMgr(a) && x.com) notify(x.com, 'Type de PDV corrigé', x.name + ' · ' + old + ' → ' + x.type);
+    return { msg: 'Type corrigé : ' + x.type }; },
   visitFinish: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var key = actorKey(a); var me = a.role === 'commercial' ? user(a.ref) : null; var x = pdv(p.pdv);
     must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.'); if (a.role === 'commercial') must(me, 'Commercial introuvable.');
     must(p.result, 'Résultat de la visite obligatoire.'); must(p.photo || p.photoId || p.photoHash, 'Photo du point de vente obligatoire.');
