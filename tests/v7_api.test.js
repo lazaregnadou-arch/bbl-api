@@ -109,6 +109,7 @@ test('migration d’une base V7.0 existante : sauvegarde préalable, données et
   delete st.vis; delete st.schema; delete st.opLog; st.users = st.users.filter(u => !['dg1', 'daf1', 'rcom1'].includes(u.id)); st.visits.forEach(v => { delete v.startTs; delete v.endTs; });
   const nSales = st.sales.length; const ch = store.adopt(st); await db.writeChanges(ch, r0.version, r0.version + 1, store.nextKey, { login: 'test', cmd: 'retour-schema-v7.0' }); await db.close();
   const s = startServer(D2, P2); try { await s.ready;
+    const bk = path.join(D2, 'backups'), saved = () => fs.existsSync(bk) && fs.readdirSync(bk).some(f => /avant-migration-schema/.test(f)); for (let i = 0; i < 50 && !saved(); i++) await new Promise(r => setTimeout(r, 100)); // /api/health répond avant la fin de l'écriture
     assert.ok(fs.readdirSync(path.join(D2, 'backups')).some(f => /avant-migration-schema/.test(f)), 'sauvegarde intégrale avant migration');
     const k = await new Client('http://127.0.0.1:' + P2 + '/api/', C2).login('koffi'); const sk = (await k.req('state')).body.state; assert.ok(sk.vis);
     const m = await new Client('http://127.0.0.1:' + P2 + '/api/', C2).login('admin'); const sm = (await m.req('state')).body.state; assert.equal(sm.sales.length, nSales); assert.equal(sm.schema, require('../shared/engine.js').SCHEMA);
