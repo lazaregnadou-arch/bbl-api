@@ -54,4 +54,11 @@ Historique complet du projet (avant séparation) : dépôt bbl-energy.
 2. Elle approvisionne les gestionnaires depuis le Dépôt BBL : le stock est réservé, puis débité chez elle et crédité chez la gestionnaire à la confirmation de la réception (`mvReceive`). Un rejet (`mvDecline`, motif obligatoire) libère la réservation.
 3. Même mécanisme de la gestionnaire vers ses commerciaux, partenaires et distributeurs (champ `hand` du mouvement).
 
-Les livraisons aux PDV et les transferts entre structures gardent l'ancien circuit : validation, expédition, réception avec écart possible. Les envois approuvés avant cette version aussi.
+Les commandes à livrer aux PDV et les transferts entre structures gardent l'ancien circuit : validation, expédition, réception avec écart possible. Les envois approuvés avant cette version aussi.
+
+## Ventes
+
+- Le vendeur saisit la quantité et le prix unitaire réel. Vente sur place (`sale`, et `visitFinish` sauf commande prise par un commercial BBL pour une structure) : le stock du vendeur est débité tout de suite, le mouvement est clos (`direct`), rien n'est à valider. Un commercial interne vend le stock de sa structure.
+- Montant = quantité × prix. Le chiffre d'affaires, au total, par acteur et par produit, est calculé à partir des ventes (`salesSum`).
+- `saleCancel` (DCM, motif obligatoire) corrige une erreur : stock rendu, chiffre d'affaires et commission retirés, trace conservée.
+- Les commandes passées par un PDV et les demandes en attente de stock gardent la livraison validée par le DCM.

@@ -45,9 +45,9 @@ test('droits : commercial du PDV et structure vendeuse seulement ; un commercial
   visit({ encaisse: 0 }); assert.throws(() => rec(100, D1, 'com:com1'), /Aucune somme/); rec(100, C1, 'com:com1');
   const n = a => E.viewFor(S, a).recouv.length; assert.deepEqual([n(C1), n(D1), n(CI), n(CI2), n(D2), n(C2), n({ role: 'pdv', ref: 'pdv1' }), n(M), n({ role: 'daf', ref: 'daf1' })], [4, 3, 1, 0, 0, 0, 0, 4, 4]);
 });
-test('livraison refusée : vente annulée, sommes reçues signalées comme trop-perçu, confirmation encore possible', () => {
+test('vente annulée par le DCM : créance retirée, sommes reçues signalées comme trop-perçu, confirmation encore possible', () => {
   fixture(); const s = sale(1, { encaisse: 1000 }); const ok = rec(500), wait = rec(700); run('recouvConfirm', { id: ok }, M);
-  run('mvRefuse', { id: S.moves.find(m => m.sale === s.id).id, reason: 'Refus' }, M); assert.equal(at(s.id), undefined); assert.equal(due(), 0);
+  run('saleCancel', { id: s.id, reason: 'Erreur de saisie' }, M); assert.equal(at(s.id), undefined); assert.equal(due(), 0);
   assert.ok(S.notifs.some(n => n.to === 'org:d1' && /Trop-perçu/.test(n.title) && /2.200/.test(n.body))); clean(); run('recouvConfirm', { id: wait }, M); clean();
 });
 test('opération retransmise : un seul recouvrement', () => {

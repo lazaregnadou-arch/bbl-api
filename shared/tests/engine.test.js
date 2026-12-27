@@ -8,6 +8,8 @@ const fresh = () => { const st = E.seed(); E.bindState(st); return st; };
 const run = (c, p, a) => E.runCommand(c, p, a);
 const rejects = (fn, re) => assert.throws(fn, e => e.biz && (!re || re.test(e.message)));
 const ok = () => assert.deepEqual(E.integrityCheck(), []);
+/* commande prise par le commercial BBL pour la structure : seule vente qui passe encore par une livraison validée */
+const order = (S, pdv, sku, packs, price) => { run('visitFinish', { pdv, photo: true, result: 'Commande prise', lines: [{ sku, packs, price }], vis: { has: 'non', deployed: 'non' } }, { role: 'commercial', ref: S.pdvs.find(x => x.id === pdv).com }); return { id: S.visits[S.visits.length - 1].sale }; };
 
 test('flux complet dépôt → distributeur : réservation, débit et crédit à la confirmation du destinataire, pas de double comptage', () => {
   const S = fresh(); const sku = 'BBL-JUS-GIC-330';
@@ -48,9 +50,9 @@ test('droits : un acteur ne peut ni approuver, ni expédier, ni réceptionner po
 });
 
 test('vente refusée à la livraison : vente annulée, créance et commissions retirées', () => {
-  const S = fresh(); const D1 = { role: 'distributeur', ref: 'd1' };
+  const S = fresh(); const D1 = { role: 'distributeur', ref: 'd1' }; void D1;
   const p = S.pdvs.find(x => x.org === 'd1' && x.alc); const due0 = E.dueOf('d1'), n0 = S.sales.length, c0 = S.comm.length;
-  const r = run('sale', { pdv: p.id, lines: [{ sku: 'BBL-NRG-250', packs: 2, price: 9000 }] }, D1);
+  const r = order(S, p.id, 'BBL-NRG-250', 2, 9000);
   assert.equal(S.sales.length, n0 + 1);
   const mvId = S.moves.find(m => m.sale === r.id).id;
   run('mvRefuse', { id: mvId, reason: 'PDV fermé' }, MGR);
@@ -61,7 +63,7 @@ test('vente refusée à la livraison : vente annulée, créance et commissions r
 test('litige constaté en perte sur une livraison PDV : vente réduite, plus de plantage', () => {
   const S = fresh(); const D1 = { role: 'distributeur', ref: 'd1' };
   const p = S.pdvs.find(x => x.org === 'd1' && x.alc && !x.connected);
-  const r = run('sale', { pdv: p.id, lines: [{ sku: 'BBL-NRG-330', packs: 4, price: 10500 }] }, D1);
+  const r = order(S, p.id, 'BBL-NRG-330', 4, 10500);
   const m = S.moves.find(x => x.sale === r.id);
   run('mvApprove', { id: m.id }, MGR); run('mvShip', { id: m.id }, D1);
   run('mvReceive', { id: m.id, got: [72, 0].slice(0, m.lines.length) }, D1);
@@ -69,7 +71,7 @@ test('litige constaté en perte sur une livraison PDV : vente réduite, plus de 
   run('litResolve', { id: m.id, how: 'perte' }, MGR);
   const s = S.sales.find(x => x.id === r.id); assert.equal(s.amount, 3 * 10500);
   // litige "retrouvé" vers un PDV (plantait dans la version d'origine)
-  const r2 = run('sale', { pdv: p.id, lines: [{ sku: 'BBL-NRG-330', packs: 2, price: 10500 }] }, D1);
+  const r2 = order(S, p.id, 'BBL-NRG-330', 2, 10500);
   const m2 = S.moves.find(x => x.sale === r2.id); run('mvApprove', { id: m2.id }, MGR); run('mvShip', { id: m2.id }, D1); run('mvReceive', { id: m2.id, got: [24] }, D1);
   run('litResolve', { id: m2.id, how: 'retrouvé' }, MGR); assert.equal(m2.status, 'clôturé'); ok();
 });

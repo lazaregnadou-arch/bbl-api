@@ -66,14 +66,12 @@ test('chaîne métier complète à travers l’API, chaque étape par le bon pro
   await d2.must('mvReceive', { id: req.id, got: [240] });
   assert.equal((await d2.state()).stock['org:d2'][SKU], before + 240);
 
-  // 3. vente à un PDV du distributeur ; la livraison part en validation chez le DCM
+  // 3. vente à un PDV du distributeur ; son stock est débité tout de suite, rien à valider
   const s2 = await d2.state(); const pdv = s2.pdvs.find(p => p.org === 'd2');
   const sale = await d2.must('sale', { pdv: pdv.id, lines: [{ sku: SKU, packs: 2 }] }); ctx.sale = sale.id;
   let sm = await dcm.state(); const mv = sm.moves.find(m => m.sale === sale.id);
-  assert.equal(sm.sales.find(s => s.id === sale.id).deliv, 'en attente de validation');
-  await dcm.must('mvApprove', { id: mv.id });
-  await d2.must('mvShip', { id: mv.id });
-  sm = await dcm.state(); assert.equal(sm.sales.find(s => s.id === sale.id).deliv, 'en transit');
+  assert.equal(sm.sales.find(s => s.id === sale.id).deliv, 'livrée'); assert.equal(mv.status, 'clôturé');
+  assert.equal(sm.stock['org:d2'][SKU], s2.stock['org:d2'][SKU] - 2 * sm.products.find(p => p.sku === SKU).upp);
 
   // 4. le distributeur reverse toute sa dette, le DCM confirme la réception des fonds
   const due = (await d2.state()).sales.filter(s => s.seller === 'org:d2' && s.status !== 'soldée').reduce((a, s) => a + s.amount - s.reversed, 0);
