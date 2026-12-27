@@ -915,7 +915,8 @@ var CMD = {
     ['visites', 'uniques', 'nouveaux', 'ca', 'volume'].forEach(function (k) { if (p[k] !== undefined && p[k] !== '') { var v = intOf(p[k]); must(v >= 0, 'Objectif invalide.'); t[k] = v; } });
     audit('Objectifs de ' + (user(p.id) ? uname(p.id) : shortName(p.id)) + ' mis à jour'); return { msg: 'Objectifs enregistrés' }; },
   /* objectifs mensuels d'un acteur, pour un ou plusieurs mois ; tout à zéro = objectifs retirés */
-  goalSet: function (p, a) { needRole(a, ['manager']); var u = user(p.id), o = org(p.id), com = !!(u && u.role === 'COM' && u.status !== 'inactif'); must(com || (o && ['Distributeur', 'Partenaire'].indexOf(o.type) >= 0), 'Choisissez un commercial BBL, un partenaire ou un distributeur.');
+  goalSet: function (p, a) { needRole(a, ['manager', 'distributeur', 'partenaire']); var u = user(p.id), o = org(p.id), com = !!(u && (u.role === 'COM' || u.role === 'CDI') && u.status !== 'inactif'); // une structure fixe les objectifs de ses propres commerciaux, rien d'autre
+    if (!isMgr(a)) must(com && u.role === 'CDI' && u.org === a.ref, 'Choisissez un de vos commerciaux.'); must(com || (o && ['Distributeur', 'Partenaire'].indexOf(o.type) >= 0), 'Choisissez un commercial BBL, un partenaire ou un distributeur.');
     var M = Array.isArray(p.months) ? p.months.filter(function (m, i, L) { return L.indexOf(m) === i; }) : []; must(M.length && M.length <= 12 && M.every(function (m) { return /^20\d\d-(0[1-9]|1[0-2])$/.test(m); }), 'Mois invalide.');
     var n = function (v, lbl) { if (v == null || v === '') return 0; var x = Number(v); must(Number.isInteger(x) && x >= 0 && x <= 1e6, 'Objectif invalide : ' + lbl + '.'); return x; };
     var vis = n(p.visites, 'visites'), nv = n(p.nouveaux, 'nouveaux PDV'), qty = {}, px = {}, src = p.qty || {};
@@ -926,6 +927,8 @@ var CMD = {
     audit(none ? 'Objectifs de ' + nm + ' retirés (' + lbl + ')' : 'Objectifs mensuels de ' + nm + ' (' + lbl + ') : ' + vis + ' visites, ' + nv + ' nouveaux PDV, ' + (Object.keys(qty).map(function (k) { return P(k).short + ' ' + qty[k] + ' pk'; }).join(', ') || 'aucune quantité') + ' · CA prévisionnel ' + fmt(goalCa(qty, px)));
     if (!none) notify(o ? 'org:' + o.id : u.id, 'Vos objectifs mensuels', lbl + ' · ' + vis + ' visites · ' + nv + ' nouveaux PDV · CA ' + fmt(goalCa(qty, px)));
     return { msg: none ? 'Objectifs retirés' : 'Objectifs enregistrés' }; },
+  workDaysSave: function (p, a) { needRole(a, ['manager']); var d = [0, 1, 2, 3, 4, 5, 6].filter(function (x) { return Array.isArray(p.days) && p.days.indexOf(x) >= 0; }); must(d.length, 'Choisissez au moins un jour d’activité.'); S.params.workDays = d;
+    audit('Jours d’activité pour les objectifs : ' + d.map(function (x) { return ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][x]; }).join(', ')); return { msg: 'Jours d’activité enregistrés' }; },
   productUpdate: function (p, a) { needRole(a, ['manager']); var x = PRODUCTS.find(function (z) { return z.sku === p.sku; }); must(x, 'Produit inconnu.'); var c = intOf(p.cess), v = intOf(p.pv);
     must(c > 0 && v > 0, 'Prix invalides.'); var old = x.cess + ' / ' + x.pv; x.cess = c; x.pv = v; audit('Catalogue ' + x.sku + ' : cession/PV ' + old + ' → ' + c + ' / ' + v + ' (les contrats existants ne sont pas modifiés)'); return { msg: 'Catalogue mis à jour' }; },
   paramsSave: function (p, a) { needRole(a, ['manager']); var pr = S.params; var low = intOf(p.lowPacks), ret = intOf(p.retardDays), wd = intOf(p.wowDrop), md = intOf(p.momDrop), gd = intOf(p.gpsMaxDist), sc = intOf(p.stagnationConquete);
@@ -1080,29 +1083,66 @@ function goalCa(qty, px) { return Object.keys(qty).reduce(function (a, k) { retu
 /* objectifs du mois en cours pour les autres écrans */
 function tgtOf(id) { if (!hasGoals(id)) return S.targets[id] || {}; var g = goalOf(id, ymOf()); if (!g) return { visites: 0, nouveaux: 0, ca: 0, volume: 0 };
   return { visites: g.visites, nouveaux: g.nouveaux, ca: g.ca, volume: Object.keys(g.qty).reduce(function (a, k) { return a + g.qty[k]; }, 0) }; }
-/* objectif de CA d'une période quelconque, au prorata des jours */
+/* jours d'activité (0 = dimanche) : du lundi au samedi, sauf réglage du DCM. Tout le prorata des objectifs en dépend. */
+function workDays() { var w = (S.params || {}).workDays; return Array.isArray(w) && w.length ? w : [1, 2, 3, 4, 5, 6]; }
+var dayOf = function (ts) { return Math.floor(ts / DAY) * DAY; };
+function wdCount(a, b) { var w = workDays(), n = 0; for (var d = Math.ceil(a / DAY) * DAY; d < b; d += DAY) if (w.indexOf(new Date(d).getUTCDay()) >= 0) n++; return n; }
+/* objectif de CA d'une période quelconque, au prorata des jours d'activité */
 function caGoal(id, from, to) { if (!hasGoals(id)) return ((S.targets[id] || {}).ca || 0) * (to - from) / DAY / 30;
-  var s = 0; for (var ym = ymOf(from); ymRange(ym)[0] < to; ym = ymAdd(ym, 1)) { var g = goalOf(id, ym), r = ymRange(ym); if (g) s += g.ca * (Math.min(to, r[1]) - Math.max(from, r[0])) / (r[1] - r[0]); } return s; }
-/* réalisé d'un acteur sur [a, b[. Commercial BBL : ses visites, les PDV et les ventes de son portefeuille (ventes de ses structures comprises) ;
-   structure : visites de son équipe, ses PDV, ses ventes. Nouveau PDV = créé dans la période et ayant déjà acheté. */
-function goalReal(id, a, b) {
-  var com = !org(id), inP = function (ts) { return ts >= a && ts < b; }, team = {};
-  if (com) team[id] = 1; else { team['org:' + id] = 1; S.users.forEach(function (u) { if (u.role === 'CDI' && u.org === id) team[u.id] = 1; }); }
-  var V = salesSum(S.sales.filter(function (s) { return inP(s.ts) && (com ? s.by === id : s.seller === 'org:' + id); })), q = {}; Object.keys(V.by).forEach(function (k) { q[k] = V.by[k].packs; });
-  return { visites: S.visits.filter(function (v) { return inP(v.ts) && team[v.by] && !v.open && v.status !== 'contestée'; }).length,
-    nouveaux: S.pdvs.filter(function (p) { return (com ? p.com : p.org) === id && inP(p.created) && p.firstSale; }).length, qty: q, packs: V.packs, ca: V.ca };
+  var s = 0; for (var ym = ymOf(from); ymRange(ym)[0] < to; ym = ymAdd(ym, 1)) { var g = goalOf(id, ym), r = ymRange(ym); if (g) s += g.ca * wdCount(Math.max(from, r[0]), Math.min(to, r[1])) / wdCount(r[0], r[1]); } return s; }
+/* ce qui compte pour un acteur sur [a, b[ : V visites, N nouveaux PDV (créés dans la période et ayant déjà acheté), L ventes.
+   Commercial BBL : ses visites, les PDV et ventes de son portefeuille (ventes de ses structures comprises) ;
+   structure : visites de son équipe, ses PDV, ses ventes (celles de ses commerciaux comprises) ; commercial de structure : ce qu'il a fait lui-même. */
+function goalItems(id, a, b) {
+  var o = org(id), cdi = !o && (user(id) || {}).role === 'CDI', inP = function (ts) { return ts >= a && ts < b; }, team = {};
+  if (o) { team['org:' + id] = 1; S.users.forEach(function (u) { if (u.role === 'CDI' && u.org === id) team[u.id] = 1; }); } else team[id] = 1;
+  return { V: S.visits.filter(function (v) { return inP(v.ts) && team[v.by] && !v.open && v.status !== 'contestée'; }),
+    N: S.pdvs.filter(function (p) { return inP(p.created) && p.firstSale && (o ? p.org : cdi ? p.createdBy : p.com) === id; }),
+    L: S.sales.filter(function (s) { return inP(s.ts) && (o ? s.seller === 'org:' + id : cdi ? s.agent === id : s.by === id); }) };
 }
-/* suivi : pour chaque indicateur, objectif, réalisé à date, R/O, reste, moyennes journalières (jours calendaires, aujourd'hui compris).
-   Si une partie seulement des mois a des objectifs, seuls ces mois sont comparés (sinon le R/O serait faussé). */
-function goalReport(id, months, t) {
-  t = t || now(); var set = months.filter(function (m) { return goalOf(id, m); }), use = set.length ? set : months, days = 0, done = 0;
-  var o = { visites: 0, nouveaux: 0, qty: {}, packs: 0, ca: 0 }, r = { visites: 0, nouveaux: 0, qty: {}, packs: 0, ca: 0 };
-  var add = function (x, y) { ['visites', 'nouveaux', 'ca'].forEach(function (k) { x[k] += y[k]; }); Object.keys(y.qty).forEach(function (k) { x.qty[k] = (x.qty[k] || 0) + y.qty[k]; x.packs += y.qty[k]; }); };
-  use.forEach(function (m) { var p = ymRange(m); days += (p[1] - p[0]) / DAY; done += Math.max(0, Math.min((p[1] - p[0]) / DAY, Math.ceil((t - p[0]) / DAY))); if (goalOf(id, m)) add(o, goalOf(id, m)); add(r, goalReal(id, p[0], p[1])); });
-  var row = function (k, label, obj, real, unit) { return { k: k, label: label, unit: unit, obj: obj, real: real, ro: obj ? pct(real, obj) : null, left: Math.max(0, obj - real), objDay: obj / days, realDay: done ? real / done : 0 }; };
-  return { fixed: set.length, months: months.length, days: days, done: done, rows: [row('visites', 'Visites terrain', o.visites, r.visites, ''), row('nouveaux', 'Nouveaux PDV', o.nouveaux, r.nouveaux, ''), row('ca', 'Chiffre d’affaires', o.ca, r.ca, 'F'), row('packs', 'Ventes, tous produits', o.packs, r.packs, 'pk')]
-    .concat(PRODUCTS.map(function (p) { return row('q:' + p.sku, p.short, o.qty[p.sku] || 0, r.qty[p.sku] || 0, 'pk'); })) };
+/* valeurs datées d'un indicateur : 'visites', 'nouveaux', 'ca', 'packs' ou 'q:produit' */
+function goalValues(I, k) {
+  if (k === 'visites') return I.V.map(function (v) { return [v.ts, 1]; }); if (k === 'nouveaux') return I.N.map(function (p) { return [p.created, 1]; }); if (k === 'ca') return I.L.map(function (s) { return [s.ts, s.amount]; });
+  var sku = k.slice(0, 2) === 'q:' ? k.slice(2) : null, R = []; I.L.forEach(function (s) { s.lines.forEach(function (l) { if (!sku || l.sku === sku) R.push([s.ts, l.units / P(l.sku).upp]); }); }); return R;
 }
+function goalVal(g, k) { return !g ? 0 : k === 'packs' ? Object.keys(g.qty).reduce(function (a, x) { return a + g.qty[x]; }, 0) : k.slice(0, 2) === 'q:' ? g.qty[k.slice(2)] || 0 : g[k] || 0; }
+function goalInds() { return [['visites', 'Visites terrain', ''], ['nouveaux', 'Nouveaux PDV', ''], ['ca', 'Chiffre d’affaires', 'F'], ['packs', 'Ventes, tous produits', 'pk']].concat(PRODUCTS.map(function (p) { return ['q:' + p.sku, p.short, 'pk']; })); }
+/* R/O tronqué à 2 décimales : 99,999 % reste sous 100 %. Vert ≥ 100, orange de 95 à 99,99, rouge < 95. */
+function roOf(real, obj) { return obj > 0 ? Math.floor(real * 10000 / obj + 1e-6) / 100 : null; }
+function roColor(ro) { return ro == null ? '' : ro >= 100 ? 'vert' : ro >= 95 ? 'orange' : 'rouge'; }
+/* cases acteur × mois retenues pour un indicateur : celles qui ont un objectif (sinon toutes), pour comparer des choses comparables */
+function goalCells(ids, months, k) { var all = []; ids.forEach(function (id) { months.forEach(function (m) { all.push({ id: id, m: m, g: goalVal(goalOf(id, m), k) }); }); }); var w = all.filter(function (c) { return c.g > 0; }); return w.length ? w : all; }
+var uniqBy = function (L, f) { return L.map(f).filter(function (x, i, A) { return A.indexOf(x) === i; }); };
+/* suivi d'un acteur, ou d'un groupe d'acteurs DISTINCTS (consolidation : jamais un acteur avec ceux qu'il contient déjà).
+   Aujourd'hui compte dans les jours écoulés. cum : objectif à date ; ro : réalisé / objectif à date ; gap : réalisé − objectif à date ;
+   left : reste pour l'objectif de la période ; needDay : moyenne nécessaire sur les jours restants ; trend : réalisé prolongé au même rythme. */
+function goalReport(ids, months, t) {
+  ids = [].concat(ids); t = t || now(); var M = {}, I = {}, today = dayOf(t) + DAY;
+  months.forEach(function (m) { var r = ymRange(m); M[m] = { days: wdCount(r[0], r[1]), done: wdCount(r[0], Math.min(r[1], Math.max(r[0], today))), over: r[1] <= today }; });
+  ids.forEach(function (id) { months.forEach(function (m) { var r = ymRange(m); I[id + '|' + m] = goalItems(id, r[0], r[1]); }); });
+  var rows = goalInds().map(function (d) {
+    var k = d[0], C = goalCells(ids, months, k), ms = uniqBy(C, function (c) { return c.m; }), days = 0, done = 0, over = true, obj = 0, cum = 0, real = 0;
+    ms.forEach(function (m) { days += M[m].days; done += M[m].done; over = over && M[m].over; });
+    C.forEach(function (c) { obj += c.g; cum += c.g * M[c.m].done / M[c.m].days; goalValues(I[c.id + '|' + c.m], k).forEach(function (x) { real += x[1]; }); });
+    var left = Math.max(0, obj - real), trend = !done ? null : over ? real : real / done * days;
+    return { k: k, label: d[1], unit: d[2], obj: obj, objDay: obj / days, objWeek: obj / days * workDays().length, cum: cum, real: real, ro: roOf(real, cum), gap: real - cum, left: left, realDay: done ? real / done : 0,
+      needDay: over ? null : left / Math.max(1, days - done), trend: trend, trendRo: trend == null ? null : roOf(trend, obj), days: days, done: done, over: over, months: ms.length, actors: uniqBy(C, function (c) { return c.id; }).length };
+  });
+  return { rows: rows, fixed: months.filter(function (m) { return ids.some(function (id) { return goalOf(id, m); }); }).length, months: months.length, actors: ids.length };
+}
+/* courbe d'un indicateur : réalisé et objectif par 'jour', 'semaine' (du lundi au dimanche) ou en 'cumul' ; réalisé vide après aujourd'hui */
+function goalSeries(ids, months, k, step, t) {
+  ids = [].concat(ids); t = t || now(); var C = goalCells(ids, months, k), D = {}, w = workDays(), out = [], cr = 0, co = 0, cur = null;
+  uniqBy(C, function (c) { return c.m; }).sort().forEach(function (m) { var r = ymRange(m); for (var d = r[0]; d < r[1]; d += DAY) D[d] = { a: d, b: d + DAY, real: 0, obj: 0 }; });
+  C.forEach(function (c) { var r = ymRange(c.m), n = wdCount(r[0], r[1]); for (var d = r[0]; d < r[1]; d += DAY) if (w.indexOf(new Date(d).getUTCDay()) >= 0) D[d].obj += c.g / n; goalValues(goalItems(c.id, r[0], r[1]), k).forEach(function (x) { D[dayOf(x[0])].real += x[1]; }); });
+  Object.keys(D).map(Number).sort(function (x, y) { return x - y; }).forEach(function (d) { var x = D[d];
+    if (step === 'semaine') { if (!cur || new Date(d).getUTCDay() === 1 || cur.b !== d) { cur = { a: d, b: d, real: 0, obj: 0 }; out.push(cur); } cur.b = d + DAY; cur.real += x.real; cur.obj += x.obj; }
+    else if (step === 'cumul') { cr += x.real; co += x.obj; out.push({ a: d, b: d + DAY, real: cr, obj: co }); } else out.push(x); });
+  out.forEach(function (x) { if (x.a > t) x.real = null; }); return out;
+}
+/* acteurs directement rattachés : structures (commercial BBL, partenaire) et commerciaux de la structure */
+function goalKids(id) { var o = org(id), c = !o && (user(id) || {}).role === 'COM'; return { orgs: ACTORS().filter(function (x) { return o ? x.partner === id : c && x.com === id; }).map(function (x) { return x.id; }),
+  team: o ? S.users.filter(function (u) { return u.role === 'CDI' && u.org === id && u.status !== 'inactif'; }).map(function (u) { return u.id; }) : [] }; }
 /* exécution d'une commande : droits + règles ; l'appelant gère la persistance (et le retour arrière côté serveur) */
 function runCommand(cmd, payload, actor) {
   var f = CMD[cmd]; must(f, 'Opération inconnue : ' + cmd);
@@ -1171,9 +1211,12 @@ function viewParts(st, a, light) {
     var myLoc = actorLoc(a), myPartner = (org(a.ref) || {}).partner;
     var sk = a.role === 'pdv' ? [] : scopeKeys(a) || []; var SK = setOf(sk);
     var NK = setOf(notifKeysOf(a));
-    R.sig.push(locs, orgIds, pdvIds, userIds, myLoc, myPartner || null, sk, notifKeysOf(a));
+    // partenaire : commerciaux de ses distributeurs (performances du réseau), en consultation
+    var kid = a.role === 'partenaire' ? st.orgs.filter(function (o) { return o.partner === a.ref; }).map(function (o) { return o.id; }) : [], kt = st.users.filter(function (u) { return u.role === 'CDI' && kid.indexOf(u.org) >= 0; });
+    var KT = setOf(kt.map(function (u) { return u.id; })), KV = setOf(kt.map(function (u) { return u.id; }).concat(kid.map(function (x) { return 'org:' + x; })));
+    R.sig.push(kt.map(function (u) { return u.id; }), locs, orgIds, pdvIds, userIds, myLoc, myPartner || null, sk, notifKeysOf(a));
     v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
-    v.users = st.users.filter(function (u) { return U(u.id); });
+    v.users = st.users.filter(function (u) { return U(u.id); }).concat(kt.map(function (u) { return { id: u.id, name: u.name, role: u.role, org: u.org, status: u.status }; }));
     R.colls.pdvs = { f: function (p) { return PV(p.id); } }; // fiche PDV mise à jour à chaque vente : ligne par ligne
     v.contracts = st.contracts.filter(function (c) { return O(c.org) && (a.role !== 'pdv') && c.org !== myPartner; });
     v.attachHist = []; v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
@@ -1193,7 +1236,7 @@ function viewParts(st, a, light) {
     else { R.colls.comm = NONE; R.colls.versements = NONE; R.colls.payments = NONE; R.colls.supplies = NONE; R.colls.avoirs = NONE;
       R.colls.orders = a.role === 'pdv' ? { f: function (x) { return x.pdv === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return x.seller ? L(x.seller) || (PV(x.pdv) && x.seller.indexOf('org:') === 0) : O(x.org); } } : { f: function (x) { return x.demand && x.by === a.ref; } }; }
     // visites (horaires) : commercial = propre activité + réseau rattaché ; structure = propre + ses commerciaux ; commercial externe = individuel
-    R.colls.visits = { f: function (x) { return SK(x.by); } };
+    R.colls.visits = { f: function (x) { return SK(x.by) || KV(x.by); }, m: function (x) { return SK(x.by) ? x : { id: x.id, pdv: x.pdv, by: x.by, ts: x.ts, status: x.status, open: x.open, result: x.result }; } }; // visites des distributeurs d'un partenaire : décompte seulement
     sk.forEach(function (k) { if (k.indexOf('org:') < 0 && !U(k)) { var uu = user(k); if (uu) v.users.push(uu); } });
     // module visibilité filtré (21.14) : catalogue complet ; stocks, dotations, déploiements, constats et besoins du périmètre
     var vlocs = sk.map(keyToLoc).filter(Boolean); var VL = setOf(vlocs); var V0 = st.vis || visBlank();
@@ -1213,7 +1256,7 @@ function viewParts(st, a, light) {
     R.colls.losses = { f: function (l) { return L(l.loc); } };
     R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
     R.colls.notifs = { f: function (n) { return NK(n.to); } };
-    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || (O(k) && a.role !== 'pdv' && a.role !== 'cdi' && k !== myPartner)) v.targets[k] = st.targets[k]; }); // ni les objectifs du commercial BBL, ni ceux du partenaire de rattachement
+    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || (a.role !== 'pdv' && a.role !== 'cdi' && ((O(k) && k !== myPartner) || SK(k) || KT(k)))) v.targets[k] = st.targets[k]; }); // ni les objectifs du commercial BBL, ni ceux du partenaire de rattachement
     R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
     if (a.role === 'commercial') { // « Mes distributeurs / partenaires » (consultation) : nom du portefeuille et des gestionnaires de chaque structure supervisée
       var pfs = {}; if ((user(a.ref) || {}).pf) pfs[user(a.ref).pf] = 1; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
@@ -1875,7 +1918,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
