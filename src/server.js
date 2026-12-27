@@ -28,6 +28,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
+const { pipeline } = require('node:stream/promises');
 const E = require('../shared/engine.js');
 // empreinte du moteur : le frontend (dépôt séparé) vérifie qu'il embarque exactement le même fichier shared/engine.js
 const ENGINE_HASH = require('crypto').createHash('sha256').update(require('fs').readFileSync(require.resolve('../shared/engine.js'), 'utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 12);
@@ -120,9 +121,15 @@ async function loadState() {
   else st.upgradedAt = up0; // aucune migration : l'état en mémoire reste identique à la base
   STATE = m === st ? st : m; VERSION = r.version; E.bindState(STATE); SYNC.recordFull(VERSION); return true;
 }
+/* écriture refusée ou en échec : la mémoire contient des changements non enregistrés, on revient à l'état validé en base */
+async function reloadState(what, e) {
+  log((e.conflict ? 'CONFLIT entre deux instances du serveur pendant ' : 'ERREUR base de données pendant ') + what + ' — rechargement de l’état :', e.message);
+  try { if (!await loadState()) throw new Error('état métier absent'); } catch (x) { log('Rechargement impossible :', x.message); process.exit(1); }
+}
 async function persistFull(st, version, journal) {
   const ch = store.adopt(st);
-  await db.writeChanges(ch, version, store.nextKey, journal ? { userId: journal.userId || null, login: journal.login || 'système', cmd: journal.cmd, payload: journal.payload || null, ip: journal.ip || null } : null);
+  try { await db.writeChanges(ch, STATE ? VERSION : null, version, store.nextKey, journal ? { userId: journal.userId || null, login: journal.login || 'système', cmd: journal.cmd, payload: journal.payload || null, ip: journal.ip || null } : null); }
+  catch (e) { if (STATE) await reloadState(journal ? journal.cmd : 'écriture complète', e); throw e; }
   STATE = store.root; VERSION = version; E.bindState(STATE); SYNC.recordFull(version);
 }
 async function snapshot(reason, data) {
@@ -137,7 +144,7 @@ const scrub = p => { if (!p || typeof p !== 'object') return p; const c = Object
 
 /* exécution atomique : le moteur travaille sur un proxy qui trace les changements ; seules les lignes touchées sont écrites */
 function execute(user, cmd, payload, ip, withView) {
-  return serial(async () => {
+  const attempt = async left => {
     const P = store.begin(); E.bindState(P); E.setTxHook(store);
     let result;
     // planificateur (profil « system ») : jamais attribuable à un compte
@@ -149,10 +156,10 @@ function execute(user, cmd, payload, ip, withView) {
     else {
       const ch = store.commit();
       try {
-        await db.writeChanges(ch, VERSION + 1, store.nextKey, { userId: user.id || null, login: user.id ? user.login : 'système', cmd, payload: payload ? JSON.stringify(scrub(payload)).slice(0, 4000) : null, ip: ip || null });
+        await db.writeChanges(ch, VERSION, VERSION + 1, store.nextKey, { userId: user.id || null, login: user.id ? user.login : 'système', cmd, payload: payload ? JSON.stringify(scrub(payload)).slice(0, 4000) : null, ip: ip || null });
       } catch (e) { // la mémoire contient des changements non enregistrés : on recharge l'état validé
-        log('ERREUR base de données pendant', cmd, '— rechargement de l’état :', e.message);
-        try { await loadState(); } catch (x) { log('Rechargement impossible :', x.message); process.exit(1); }
+        await reloadState(cmd, e);
+        if (e.conflict && left > 0) return attempt(left - 1); // rien n'a été écrit : l'opération est rejouée (droits et stocks revérifiés) sur les données à jour
         throw e;
       }
       VERSION += 1; SYNC.record(VERSION, ch);
@@ -163,7 +170,8 @@ function execute(user, cmd, payload, ip, withView) {
     if (!withView) return result;
     const body = (withView.since && SYNC.deltaJSON(withView.since, actorOf(withView.user), withView.scope)) || viewJSON(withView.user);
     return '{"result":' + JSON.stringify(result) + ',' + body.slice(1);
-  });
+  };
+  return serial(() => attempt(3));
 }
 /* exécution par le serveur lui-même (planificateur) : profil « system », jamais attribuable à un compte */
 const SYSTEM = { id: null, role: 'system', ref: 'system', display: 'Planificateur', login: 'système' };
@@ -189,13 +197,16 @@ const DB_KEEP = +process.env.DB_BACKUP_KEEP || 7;
 async function dbBackup(tag) {
   fs.mkdirSync(BK_DIR, { recursive: true });
   const name = 'bbl-complet-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + (tag ? '-' + tag : '') + '.json.gz';
-  fs.writeFileSync(path.join(BK_DIR, name), await gzip(JSON.stringify(await db.exportAll())), { mode: 0o600 });
+  for (const f of fs.readdirSync(BK_DIR)) if (/^bbl-complet-.*\.partiel$/.test(f)) fs.rmSync(path.join(BK_DIR, f), { force: true }); // copie interrompue par un arrêt du serveur
+  await db.exportToFile(path.join(BK_DIR, name));
   const files = fs.readdirSync(BK_DIR).filter(f => /^bbl-complet-.*\.json\.gz$/.test(f)).sort(); while (files.length > DB_KEEP) fs.unlinkSync(path.join(BK_DIR, files.shift()));
   return name;
 }
 const backupNow = (tag, withSecrets) => serial(() => fileBackup(tag, withSecrets));
 const snapshotNow = reason => serial(() => snapshot(reason));
-const dbBackupNow = tag => serial(() => dbBackup(tag));
+/* une copie intégrale à la fois, mais sans bloquer les opérations : la base fournit une image cohérente (transaction en lecture) */
+let bkChain = Promise.resolve();
+const dbBackupNow = tag => { const p = bkChain.then(() => dbBackup(tag)); bkChain = p.catch(() => { }); return p; };
 const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
 const dbBackupList = () => { try { return fs.readdirSync(BK_DIR).filter(f => /^bbl-complet-.*\.json\.gz$/.test(f)).sort().reverse(); } catch (e) { return []; } };
 const dailyDb = () => { if (!dbBackupList().some(f => f.startsWith('bbl-complet-' + today()))) dbBackupNow('quotidienne').then(n => log('Copie intégrale de la base :', n)).catch(e => log('Copie intégrale en échec :', e.message)); };
@@ -694,8 +705,8 @@ async function api(req, res, route, url) {
       await settled(); const users = await usersList();
       return send(req, res, 200, Object.assign({ users }, extra, JSON.parse(viewJSON(user))));
     }
-    if (sub === 'backup-db') { const name = await dbBackupNow('manuelle'); log('Copie intégrale manuelle', name, 'par', user.login); const buf = fs.readFileSync(path.join(BK_DIR, name));
-      res.writeHead(200, Object.assign({ 'Content-Type': 'application/gzip', 'Content-Length': buf.length, 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="' + name + '"' }, SEC, cors(req))); return res.end(buf); }
+    if (sub === 'backup-db') { const name = await dbBackupNow('manuelle'); log('Copie intégrale manuelle', name, 'par', user.login); const file = path.join(BK_DIR, name);
+      res.writeHead(200, Object.assign({ 'Content-Type': 'application/gzip', 'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="' + name + '"' }, SEC, cors(req))); return await pipeline(fs.createReadStream(file), res); }
     if (sub === 'info') { await settled(); return send(req, res, 200, { dbBackups: dbBackupList().slice(0, 10), v: VERSION, commands: (await db.one('SELECT COUNT(*) n FROM commands')).n, autoHours: BACKUP_HOURS, keep: BACKUP_KEEP,
       snapshots: await db.all('SELECT version, ts, reason, octet_length(data) size FROM snapshots ORDER BY version DESC LIMIT 20'),
       history: (await db.all('SELECT version, ts, login, cmd, ok, error, ip FROM commands ORDER BY id DESC LIMIT 40')).map(h => Object.assign(h, { ok: !!h.ok })) }); }
@@ -754,7 +765,7 @@ async function main() {
     const file = opt('--restaurer-complet'); if (!file || !fs.existsSync(file)) { console.error('Fichier introuvable : ' + file); process.exit(1); }
     if (await db.one('SELECT 1 FROM bbl_meta WHERE id=1') && !flag('--force')) { console.error('La base contient des données. Ajoutez --force pour les REMPLACER par la copie ' + path.basename(file) + ' (une copie intégrale de la base actuelle est d’abord écrite dans ' + BK_DIR + ').'); process.exit(1); }
     if (await db.one('SELECT 1 FROM bbl_meta WHERE id=1')) console.log('Copie intégrale de la base actuelle : ' + path.join(BK_DIR, await dbBackup('avant-restauration-complete')));
-    await db.importAll(JSON.parse((await gunzip(fs.readFileSync(file))).toString('utf8'))); console.log('Base restaurée depuis ' + file + '. Démarrez le serveur :  npm start'); await db.close(); process.exit(0);
+    await db.importFile(file); console.log('Base restaurée depuis ' + file + '. Démarrez le serveur :  npm start'); await db.close(); process.exit(0);
   }
   const isNew = !(await db.one('SELECT 1 FROM bbl_meta WHERE id=1'));
   const AUTO_INIT = isNew && !flag('--init') && (flag('--auto-init') || process.env.AUTO_INIT === '1');
@@ -766,7 +777,7 @@ async function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 
   if (flag('--init')) {
-    if (!isNew) { await loadState(); const name = await dbBackup('avant-reinitialisation'); console.log('Ancienne base sauvegardée (copie intégrale) : ' + path.join(BK_DIR, name)); await db.wipeState(); }
+    if (!isNew) { await loadState(); const name = await dbBackup('avant-reinitialisation'); console.log('Ancienne base sauvegardée (copie intégrale) : ' + path.join(BK_DIR, name)); await db.wipeState(); STATE = null; VERSION = 0; }
     const demo = flag('--demo');
     const st = demo ? E.seed() : E.blankState(false);
     if (!demo) { st.demo = false; st.audit = [{ ts: Date.now(), who: 'Système', role: 'système', what: 'Base de production initialisée' }]; }

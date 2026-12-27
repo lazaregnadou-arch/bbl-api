@@ -107,15 +107,16 @@ test('migration d’une base V7.0 existante : sauvegarde préalable, données et
   const db = require('../src/db.js').createDb({ url: PG.DATABASE_URL, schema: schemaFor(D2) }); const store = require('../src/tracker.js').createStore();
   const r0 = await db.loadState(); store.load(r0.layout, r0.docs, r0.rows); store.setNextKey(r0.nextKey); const st = JSON.parse(JSON.stringify(store.root));
   delete st.vis; delete st.schema; delete st.opLog; st.users = st.users.filter(u => !['dg1', 'daf1', 'rcom1'].includes(u.id)); st.visits.forEach(v => { delete v.startTs; delete v.endTs; });
-  const nSales = st.sales.length; const ch = store.adopt(st); await db.writeChanges(ch, r0.version + 1, store.nextKey, { login: 'test', cmd: 'retour-schema-v7.0' }); await db.close();
+  const nSales = st.sales.length; const ch = store.adopt(st); await db.writeChanges(ch, r0.version, r0.version + 1, store.nextKey, { login: 'test', cmd: 'retour-schema-v7.0' }); await db.close();
   const s = startServer(D2, P2); try { await s.ready;
     assert.ok(fs.readdirSync(path.join(D2, 'backups')).some(f => /avant-migration-schema/.test(f)), 'sauvegarde intégrale avant migration');
     const k = await new Client('http://127.0.0.1:' + P2 + '/api/', C2).login('koffi'); const sk = (await k.req('state')).body.state; assert.ok(sk.vis);
     const m = await new Client('http://127.0.0.1:' + P2 + '/api/', C2).login('admin'); const sm = (await m.req('state')).body.state; assert.equal(sm.sales.length, nSales); assert.equal(sm.schema, require('../shared/engine.js').SCHEMA);
-    const info = (await m.req('admin/info')).body; assert.ok(info.snapshots.some(x => /Avant migration/.test(x.reason)), 'point de restauration avant migration');
+    let info; for (let i = 0; i < 50; i++) { info = (await m.req('admin/info')).body; if (info.dbBackups.length) break; await new Promise(r => setTimeout(r, 100)); } // copie quotidienne : faite en parallèle des opérations
+    assert.ok(info.snapshots.some(x => /Avant migration/.test(x.reason)), 'point de restauration avant migration');
     assert.ok(info.dbBackups.length >= 1, 'copie intégrale quotidienne de la base');
     const full = await fetch('http://127.0.0.1:' + P2 + '/api/admin/backup-db', { headers: { Cookie: m.cookie } }); const buf = Buffer.from(await full.arrayBuffer());
-    assert.equal(full.status, 200); const dump = JSON.parse(require('node:zlib').gunzipSync(buf).toString('utf8')); assert.equal(dump.format, 'pg-1', 'copie intégrale de la base'); for (const tb of ['users', 'photos', 'reports', 'commands', 'bbl_rows']) assert.ok(Array.isArray(dump.tables[tb]), tb + ' (photos et rapports compris)');
+    assert.equal(full.status, 200); const dump = require('node:zlib').gunzipSync(buf).toString('utf8').trim().split('\n').map(l => JSON.parse(l)); assert.equal(dump[0].format, 'pg-2', 'copie intégrale de la base'); const end = dump[dump.length - 1]; assert.ok(end.end, 'copie complète'); for (const tb of ['users', 'photos', 'reports', 'commands', 'bbl_rows']) assert.equal(dump.filter(l => l.t === tb).length, end.counts[tb], tb + ' (photos et rapports compris)');
     assert.equal((await fetch('http://127.0.0.1:' + P2 + '/api/admin/backup-db', { headers: { Cookie: k.cookie } })).status, 403);
   } finally { s.srv.kill(); }
 });

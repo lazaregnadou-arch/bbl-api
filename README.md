@@ -26,6 +26,12 @@ L'interface est dans le dépôt **bbl-energy-frontend** (site statique) ; elle a
    directement l'une par l'autre ne fonctionnent pas : le cookie de connexion serait bloqué (iPhone notamment).
    **Avec un domaine** plus tard : `api.mondomaine.ci` + `app.mondomaine.ci`, et `FRONTEND_ORIGIN=https://app.mondomaine.ci`.
 
+## Copie intégrale de la base
+Chaque jour, `DATA_DIR/backups/bbl-complet-*.json.gz` (comptes, photos, rapports, journal) : une ligne JSON par enregistrement, écrite par
+petits lots (mémoire bornée). Les `DB_BACKUP_KEEP` dernières copies sont gardées sur le disque : prévoir sa taille selon le volume de photos,
+et télécharger régulièrement une copie hors de l'hébergeur (Paramètres › copie intégrale).
+Restauration, serveur arrêté : `node src/server.js --restaurer-complet <fichier> --force` (anciennes copies acceptées).
+
 ## Moteur partagé
 `shared/engine.js` existe en **deux copies identiques** (ce dépôt et bbl-energy-frontend). Ce dépôt est la référence :
 après toute modification, copier le fichier dans le frontend et redéployer les deux. `/api/health` publie l'empreinte du moteur ;

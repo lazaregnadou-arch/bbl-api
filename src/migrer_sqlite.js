@@ -32,7 +32,7 @@ async function main() {
     if (!row) { console.error('Le fichier SQLite ne contient pas d’état métier.'); process.exit(1); }
     const st = E.migrate(JSON.parse(row.data)); if (!st) { console.error('Version de données inconnue.'); process.exit(1); }
     const store = createStore(); const ch = store.adopt(st);
-    await db.writeChanges(ch, Number(row.version), store.nextKey, { userId: null, login: 'système', cmd: 'transfert SQLite → PostgreSQL', payload: JSON.stringify({ from: path.basename(file) }), ip: null });
+    await db.writeChanges(ch, null, Number(row.version), store.nextKey, { userId: null, login: 'système', cmd: 'transfert SQLite → PostgreSQL', payload: JSON.stringify({ from: path.basename(file) }), ip: null });
 
     const counts = await db.tx(async c => {
       const users = src.prepare('SELECT * FROM users ORDER BY id').all();
