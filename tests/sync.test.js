@@ -57,7 +57,7 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
   const actorOf = loc => loc === 'dir' ? MGR : loc.startsWith('com:') ? { role: 'commercial', ref: loc.slice(4) } : loc.startsWith('gst:') ? { role: 'gest', ref: loc.slice(4) } : loc.startsWith('org:') ? orgActor(loc.slice(4)) : { role: 'pdv', ref: loc };
   const coms = () => S().users.filter(u => u.role === 'COM' && u.status !== 'inactif').map(u => u.id), gests = () => S().users.filter(u => u.role === 'GEST' && u.status !== 'inactif' && u.pf).map(u => u.id);
   const R = { role: 'rcom', ref: 'rcom1' }; let vn = 0;
-  const OPS = [
+  let np = 0; const OPS = [
     [14, () => { const o = pick(orgs); H.run('mvRequest', { type: 'Approvisionnement', to: 'org:' + o, lines: [{ sku: pick(skus), units: 24 * (1 + Math.floor(rnd() * 30)) }] }, orgActor(o)); }],
     [4, () => { const g = pick(['g1', 'g2']); H.run('mvRequest', { type: 'Approvisionnement', to: 'gst:' + g, lines: [{ sku: pick(skus), units: 24 * 5 }] }, { role: 'gest', ref: g }); }],
     [8, () => { const g = pick(['g1', 'g2']); const o = pick(orgs); H.run('mvRequest', { from: 'gst:' + g, to: 'org:' + o, lines: [{ sku: pick(skus), units: 24 }] }, { role: 'gest', ref: g }); }],
@@ -86,7 +86,7 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [2, () => { H.run('paramsSave', { lowPacks: 5 + Math.floor(rnd() * 20), retardDays: 10, wowDrop: 20, momDrop: 10, gpsMaxDist: 100, versementValidation: true }, MGR); }],
     [2, () => { H.run('goalSet', { id: pick(['d1', 'com1', 'p1']), months: [E.ymOf()], visites: 1 + Math.floor(rnd() * 200), nouveaux: 3, qty: { 'BBL-TRB': Math.floor(rnd() * 90) } }, MGR); }],
     [2, () => { const o = pick(['d1', 'p1']), m = E.ymOf(); if (E.goalOf(o, m)) H.run('goalSplit', { org: o, months: [m], rows: E.goalPropose(o, m, pick(['egal', 'ventes', 'pdv'])) }, MGR); }],
-    [2, () => { const cv = 9000 + 100 * Math.floor(rnd() * 9); H.run('pricesSet', { org: pick(orgs), rows: [{ sku: 'BBL-TRB', cess: 6000 + 100 * Math.floor(rnd() * 9), conv: cv }] }, MGR); }],
+    [2, () => { const cv = 9000 + 100 * Math.floor(rnd() * 9); const o = pick(orgs), k = np++; H.run('pricesSet', { org: o, rows: [{ sku: 'BBL-TRB', cess: 6000 + 100 * Math.floor(rnd() * 9), conv: cv }], from: k % 3 === 1 ? Date.now() + 5 * 864e5 : 0 }, MGR); if (k % 6 === 1) H.run('pricesCancel', { org: o }, MGR); }],
     [2, () => { const p = pick(S().pdvs.filter(x => x.org === 'd1')); H.run('pdvAssign', { cdi: pick(['ci1', 'ci2', null]), pdvs: [p.id] }, { role: 'distributeur', ref: 'd1' }); }],
     [2, () => { H.run('targetsSet', { id: pick(['d1', 'com1', 'p1']), volume: 100 + Math.floor(rnd() * 500) }, MGR); }],
     [5, () => { const com = pick(['com1', 'com2']); const p = pick(S().pdvs.filter(x => x.com === com)); if (!p) return; const t0 = Date.now() - Math.floor(rnd() * 3e6), vid = 'VIS-R' + String(++vn).padStart(7, '0');

@@ -37,10 +37,28 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 (`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : réservé à la gestionnaire de rattachement de la personne qui a encaissé (`recouvPf`), le DCM consulte.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
 
+## Catalogues de prix
+Un catalogue par structure, dans son contrat : `prices` et `pvs` (prix d'achat et de vente d'origine), puis `avenants` et `convs` (modifications datées, jamais effacées).
+Seul le DCM écrit : `pricesSet`, `pricesCancel` (prix programmés), `productUpdate` (prix de base : modèle et ventes directes BBL, sans effet sur les catalogues existants).
+Lecture : `priceCatalog`, `priceNext`, `priceLog`. Marge = vente − achat, en % du prix d'achat. Chaque ligne de vente garde `price`, `conv` et `cost`.
+Prix d'achat et marges ne sont envoyés qu'au DCM, au DG, au DAF, au gestionnaire senior et à la structure concernée.
+
+## Qualité des visites
+`visitReport` compare une période à la précédente (à durée égale si elle est en cours) ; `visitSeries` et `visitGroups` donnent l'évolution et les regroupements.
+Un PDV est compté une fois par son identifiant ; un doublon confirmé rejoint l'original. « Première visite » : jamais visité par aucun acteur (`firstVisit`, gardé sur la fiche).
+Taux de revisite : PDV visités au moins deux fois dans la période / PDV distincts visités. Couverture : PDV du portefeuille visités / PDV du portefeuille.
+
+## Suivi des PDV après approvisionnement
+`suiviSweep` tient `S.suivi` à jour (serveur : toutes les 5 minutes et au démarrage). Compteur : jours depuis `pdv.lastEff`, dernière visite terminée et géolocalisée près du PDV ; à défaut, depuis la première livraison.
+Seuils `params.suivi` (14, 21, 30 par défaut), modifiés par le DCM seul (`suiviParams`). `visitFinish` lève l'alerte et garde l'auteur, le délai, la vente et les recouvrements liés.
+Une alerte annulée (seuil relevé, visite transmise en retard, doublon) ne compte dans aucun indicateur.
+
 ## Positions GPS et cartes
 Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
 se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
-au même endroit (`refinePdvGps`). `pdvGps` : correction sur place par le commercial BBL, DCM prévenu. Aucun suivi des équipes en dehors des visites.
+au même endroit (`refinePdvGps`). Contrôlée aussi à la création : au-delà de 50 m, le PDV est créé sans position (`gpsRej`). `gpsIssue` : positions à corriger ;
+`mapCoverage` : zones couvertes, peu couvertes ou sans PDV ; `networkGrowth` : nouveaux PDV par mois. Une ressemblance n'est jamais bloquante : l'auteur
+confirme (`confirmNew`), le DCM est prévenu ; hors connexion, le PDV est créé avec l'identifiant choisi par le téléphone (`pdvt…`). `pdvGps` : correction sur place par le commercial BBL, DCM prévenu. Aucun suivi des équipes en dehors des visites.
 
 ## Demandes en attente de stock
 La part demandée au-delà du stock (`wait` dans `visitFinish` et `sale`, ou `demandCreate`) est rangée dans `orders` avec `demand: true` : ni vente,

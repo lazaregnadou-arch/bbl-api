@@ -34,14 +34,18 @@ function must(cond, msg) { if (!cond) fail(msg); }
 
 /* ---------- Géographie ---------- */
 var CITIES = { 'Abidjan': [262, 300], 'Bouaké': [238, 168], 'Yamoussoukro': [214, 205], 'San-Pédro': [118, 318], 'Daloa': [150, 205], 'Korhogo': [200, 62], 'Man': [72, 182] };
-var CITY_GPS = { 'Abidjan': [5.3600, -4.0083], 'Bouaké': [7.6900, -5.0300], 'Yamoussoukro': [6.8276, -5.2893], 'San-Pédro': [4.7485, -6.6363], 'Daloa': [6.8770, -6.4503], 'Korhogo': [9.4580, -5.6296], 'Man': [7.4125, -7.5538] };
+var CITY_GPS = { 'Abidjan': [5.3600, -4.0083], 'Bouaké': [7.6900, -5.0300], 'Yamoussoukro': [6.8276, -5.2893], 'San-Pédro': [4.7485, -6.6363], 'Daloa': [6.8770, -6.4503], 'Korhogo': [9.4580, -5.6296], 'Man': [7.4125, -7.5538],
+  'Bingerville': [5.356, -3.885], 'Anyama': [5.494, -4.052], 'Grand-Bassam': [5.212, -3.739], 'Bonoua': [5.273, -3.596], 'Aboisso': [5.475, -3.207], 'Abengourou': [6.730, -3.496], 'Adzopé': [6.107, -3.862], 'Agboville': [5.928, -4.213], 'Dabou': [5.326, -4.377], 'Jacqueville': [5.205, -4.414], 'Tiassalé': [5.898, -4.823],
+  'Katiola': [8.137, -5.101], 'Dimbokro': [6.650, -4.705], 'Toumodi': [6.558, -5.018], 'Bongouanou': [6.652, -4.204], 'Daoukro': [7.059, -3.963], 'Soubré': [5.785, -6.594], 'Sassandra': [4.954, -6.085], 'Tabou': [4.423, -7.353], 'Issia': [6.492, -6.586], 'Bouaflé': [6.990, -5.744], 'Sinfra': [6.621, -5.911],
+  'Gagnoa': [6.132, -5.951], 'Divo': [5.837, -5.357], 'Oumé': [6.383, -5.417], 'Lakota': [5.847, -5.682], 'Ferkessédougou': [9.593, -5.194], 'Boundiali': [9.522, -6.487], 'Danané': [7.260, -8.155], 'Duékoué': [6.742, -7.349], 'Guiglo': [6.544, -7.493], 'Odienné': [9.505, -7.564], 'Séguéla': [7.961, -6.673], 'Mankono': [8.059, -6.190], 'Touba': [8.283, -7.684], 'Bondoukou': [8.040, -2.800], 'Bouna': [9.269, -2.995] }; // centre des villes, à quelques kilomètres près
+var COMMUNE_GPS = { 'Yopougon': [5.336, -4.089], 'Abobo': [5.416, -4.016], 'Cocody': [5.360, -3.967], 'Adjamé': [5.353, -4.024], 'Treichville': [5.293, -4.013], 'Marcory': [5.303, -3.982], 'Koumassi': [5.298, -3.951], 'Port-Bouët': [5.255, -3.964], 'Plateau': [5.323, -4.023], 'Attécoubé': [5.336, -4.041], 'Bingerville': [5.356, -3.885], 'Anyama': [5.494, -4.052], 'Songon': [5.318, -4.254] };
 var CI_SHAPE = 'M60,95 L115,40 L190,28 L260,40 L312,70 L318,130 L300,190 L310,250 L300,300 L240,318 L170,322 L110,330 L70,318 L58,270 L40,220 L50,170 L32,130 Z';
 /* ville saisie au clavier : une ville connue est reconnue sans tenir compte des accents ni des majuscules (« bouake » → « Bouaké ») ;
    toute autre ville est acceptée telle quelle (première lettre en majuscule). Les villes connues servent aux positions sur la carte. */
 var cityKey = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
 function cityName(s) {
   var v = String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 40); if (!v) return '';
-  var k = cityKey(v), known = Object.keys(CITIES).find(function (c) { return cityKey(c) === k; }); if (known) return known;
+  var k = cityKey(v), known = Object.keys(CITY_GPS).find(function (c) { return cityKey(c) === k; }); if (known) return known;
   var seen = (S && S.pdvs ? S.pdvs : []).concat(S && S.orgs ? S.orgs : [], S && S.users ? S.users : []).map(function (x) { return x.city; }).find(function (c) { return c && cityKey(c) === k; });
   return seen || v.charAt(0).toUpperCase() + v.slice(1);
 }
@@ -346,18 +350,37 @@ function defStats(f) {
 
 /* ============ Moteur financier ============ */
 function contractOf(o) { return S.contracts.filter(function (c) { return c.org === o; }).sort(function (a, b) { return b.start - a.start; })[0]; }
-function cessPrice(o, sku, St, ts) { var c = contractOf(o); if (!c) return P(sku).cess;
+function cessPrice(o, sku, St, ts) { var c = contractOf(o); if (!c) return basePrice(sku, 'cess', ts);
   var av = lastPrice(c.avenants, sku, ts); return av ? av.price : ((c.prices || {})[sku] != null ? c.prices[sku] : P(sku).cess); }
 /* prix daté en vigueur pour un produit : le plus récent ; à date égale, le dernier enregistré */
-function lastPrice(L, sku, ts) { ts = ts || now(); return (L || []).reduce(function (m, x) { return x.sku === sku && x.from <= ts && (!m || x.from >= m.from) ? x : m; }, null); }
+function lastPrice(L, sku, ts) { ts = ts || now(); return (L || []).reduce(function (m, x) { return x.sku === sku && !x.cancel && x.from <= ts && (!m || x.from >= m.from) ? x : m; }, null); }
 /* prix de vente conventionnel fixé par le DCM pour une structure et un produit ; à défaut, celui du catalogue */
-function convPrice(o, sku, ts) { var x = lastPrice((contractOf(o) || {}).convs, sku, ts); return x ? x.price : P(sku).pv; }
-var sellerConv = function (seller, sku, ts) { return seller && seller.indexOf('org:') === 0 ? convPrice(seller.slice(4), sku, ts) : P(sku).pv; };
+function convPrice(o, sku, ts) { var c = contractOf(o) || {}, x = lastPrice(c.convs, sku, ts); return x ? x.price : (c.pvs || {})[sku] != null ? c.pvs[sku] : basePrice(sku, 'pv', ts); }
+var sellerConv = function (seller, sku, ts) { return seller && seller.indexOf('org:') === 0 ? convPrice(seller.slice(4), sku, ts) : basePrice(sku, 'pv', ts); };
+/* prix de base BBL Energy à une date : avant une modification, l'ancien prix */
+function basePrice(sku, k, ts) { var p = P(sku), h = ts ? (p.hist || []).find(function (x) { return x.ts > ts; }) : null; return h ? h.old[k] : p[k]; }
+/* ============ Catalogues de prix ============
+   Prix d'achat (cession), prix de vente (conventionnel) et marge d'une structure. La marge en % est rapportée au prix d'achat.
+   full : prix d'achat et marges, réservés à la direction et à la structure ; sinon prix de vente seul (cess, m et p à null). */
+function marginOf(ce, cv) { return { m: cv - ce, p: ce > 0 ? Math.round((cv - ce) / ce * 1000) / 10 : null }; }
+var priceRow = function (full, sku, ce, cv, x) { var m = full ? marginOf(ce, cv) : { m: null, p: null }; return Object.assign({ sku: sku, cess: full ? ce : null, conv: cv, m: m.m, p: m.p }, x); };
+function priceCatalog(o, full, ts) { return PRODUCTS.map(function (p) { return priceRow(full, p.sku, full ? cessPrice(o, p.sku, null, ts) : null, convPrice(o, p.sku, ts)); }); }
+/* prix programmés à une date future */
+function priceNext(o, full, t) { t = t || now(); var c = contractOf(o) || {}, K = {}; (full ? c.avenants || [] : []).concat(c.convs || []).forEach(function (x) { if (x.from > t && !x.cancel) K[x.from + '|' + x.sku] = x; });
+  return Object.keys(K).map(function (k) { var x = K[k]; return priceRow(full, x.sku, full ? cessPrice(o, x.sku, null, x.from) : null, convPrice(o, x.sku, x.from), { from: x.from }); }).sort(function (a, b) { return a.from - b.from; }); }
+/* historique, du plus récent au plus ancien : prix et marge avant et après chaque modification, tels que connus à ce moment-là */
+function priceLog(o, full) {
+  var c = contractOf(o) || {}, G = {}, T = function (x) { return x.ts || x.from; }, add = function (L, k) { (L || []).forEach(function (x) { var id = T(x) + '|' + x.sku + '|' + x.from, g = G[id] || (G[id] = { sku: x.sku, ts: T(x), from: x.from, by: x.by || null, cancel: !!x.cancel }); g['_' + k] = x; }); }; if (full) add(c.avenants, 'cess'); add(c.convs, 'conv');
+  var base = { cess: function (s) { return (c.prices || {})[s] != null ? c.prices[s] : P(s).cess; }, conv: function (s) { return (c.pvs || {})[s] != null ? c.pvs[s] : null; } };
+  var at = function (L, k, g) { var e = g['_' + k]; if (e && e.old != null) return e.old; var m = null; (L || []).forEach(function (x) { if (x.sku === g.sku && x !== e && x.from <= g.from && T(x) <= g.ts && (!x.cancel || x.cancel > g.ts) && (!m || x.from >= m.from)) m = x; }); return m ? m.price : base[k](g.sku); };
+  return Object.keys(G).map(function (id) { var g = G[id], c0 = full ? at(c.avenants, 'cess', g) : null, v0 = at(c.convs, 'conv', g), c1 = g._cess ? g._cess.price : c0, v1 = g._conv ? g._conv.price : v0, a = priceRow(full, g.sku, c0, v0), b = priceRow(full, g.sku, c1, v1);
+    if (b.conv == null) b.conv = b.m = b.p = null; if (a.conv == null) a.m = a.p = null; return Object.assign(b, { ts: g.ts, from: g.from, by: g.by, cancel: g.cancel, cess0: a.cess, conv0: a.conv, m0: a.m, p0: a.p }); }).sort(function (x, y) { return y.ts - x.ts || y.from - x.from; });
+}
 var saleById = function (id) { return S.sales.find(function (s) { return s.id === id; }); };
 function computeSale(s) {
   var o = s.seller.indexOf('org:') === 0 ? s.seller.slice(4) : null;
   s.amount = 0; s.cost = 0; s.packs = 0;
-  s.lines.forEach(function (l) { var pp = P(l.sku); l.conv = l.conv || sellerConv(s.seller, l.sku, s.ts); l.price = l.price || l.conv; l.cost = l.cost != null ? l.cost : (o ? cessPrice(o, l.sku, null, s.ts) : pp.cess); var k = l.units / pp.upp;
+  s.lines.forEach(function (l) { var pp = P(l.sku); l.conv = l.conv || sellerConv(s.seller, l.sku, s.ts); l.price = l.price || l.conv; l.cost = l.cost != null ? l.cost : (o ? cessPrice(o, l.sku, null, s.ts) : basePrice(l.sku, 'cess', s.ts)); var k = l.units / pp.upp;
     l.total = Math.round(k * l.price); s.amount += l.total; s.cost += Math.round(k * l.cost); s.packs += k; l.discount = (l.conv - l.price) * k; });
   s.discount = s.lines.reduce(function (a, l) { return a + l.discount; }, 0);
 }
@@ -392,6 +415,7 @@ function regul(c, newAmt, why) {
 /* annule une vente dont la livraison est refusée : sortie des statistiques, versements libérés, commissions annulées ou régularisées */
 function cancelSale(s, why) {
   var i = S.sales.indexOf(s); if (i < 0) return;
+  (S.suivi || []).forEach(function (r) { if (r.sale === s.id && r.status === 'traitée') { r.sale = null; r.ca = 0; r.sold = false; } });
   releasePaid(s, 0, 'vente annulée');
   S.sales.splice(i, 1);
   var freed = 0;
@@ -416,11 +440,17 @@ function cleanGps(g) {
   if (acc != null && acc >= 0) o.acc = Math.max(1, Math.round(acc)); if (at != null && !realTs(at).flag) o.at = at; if (d != null && o.lat == null) o.dist = Math.round(d); if (g.demo) o.demo = true;
   return o.lat == null && o.acc == null && o.dist == null ? null : o;
 }
-function setPdvGps(x, g) { x.lat = g.lat; x.lng = g.lng; x.gpsAcc = g.acc; x.gpsTs = g.at || now(); x.demoPos = false; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; }
+function setPdvGps(x, g) { x.gpsRej = null; x.lat = g.lat; x.lng = g.lng; x.gpsAcc = g.acc; x.gpsTs = g.at || now(); x.demoPos = false; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; }
 function refinePdvGps(x, g) {
   if (!g || g.lat == null || g.acc == null || g.acc > GPS_REF_ACC) return false;
   if (x.lat != null && !x.demoPos) { var cur = x.gpsAcc || GPS_REF_ACC; if (cur <= 10 || g.acc > cur * 0.7 || haversine(x.lat, x.lng, g.lat, g.lng) > cur + g.acc) return false; }
   setPdvGps(x, g); return true;
+}
+/* position à corriger : jamais relevée, trop loin de la ville déclarée, ou à plus de 50 m près ; null si tout va bien */
+function gpsIssue(p) {
+  if (p.lat == null || p.demoPos) return { k: 'sans', t: p.gpsRej ? 'Relevé trop imprécis (±' + p.gpsRej + ' m), non retenu' : 'Aucune position relevée' };
+  var c = CITY_GPS[p.city], d = c ? haversine(c[0], c[1], p.lat, p.lng) : 0; if (d > 40000) return { k: 'ville', t: 'À ' + Math.round(d / 1000) + ' km de ' + p.city + ' : position ou ville à corriger' };
+  return p.gpsAcc > GPS_REF_ACC ? { k: 'imprecis', t: 'Position imprécise (±' + p.gpsAcc + ' m)' } : null;
 }
 /* distance entre le relevé et le PDV ; tolérance élargie si la position du PDV est elle-même imprécise */
 function gpsDist(x, g) { if (g && x.lat != null && g.lat != null) g.dist = Math.round(haversine(x.lat, x.lng, g.lat, g.lng)); }
@@ -609,7 +639,7 @@ function blankState70(demo) {
     orgs: [{ id: 'dir', type: 'BBL', name: 'BBL Energy — Dépôt Yopougon', city: 'Abidjan' }],
     contracts: [], attachHist: [], users: [{ id: 'mgr1', name: 'Manager national', role: 'MGR', org: 'dir' }],
     stock: { dir: {} }, transit: [], supplies: [], pdvs: [], visits: [], sales: [], versements: [], comm: [], payments: [], alerts: [], returns: [], audit: [], notifs: [], targets: {},
-    moves: [], res: {}, quar: {}, defst: {}, lit: {}, defects: [], losses: [], avoirs: [], orders: [], ledger: [], cancelled: [], anomalies: [], recouv: [] };
+    moves: [], res: {}, quar: {}, defst: {}, lit: {}, defects: [], losses: [], avoirs: [], orders: [], ledger: [], cancelled: [], anomalies: [], recouv: [], suivi: [] };
 }
 function migrate(st) {
   if (!st || typeof st !== 'object') return null;
@@ -650,7 +680,7 @@ function seed() {
     St.orgs.forEach(function (o) { if (o.type !== 'BBL') o.pf = o.city === 'Abidjan' ? 'PF1' : 'PF2'; });
     var adj = { p1: 0, d1: 200, d3: 300, p2: 100, d2: 200 };
     St.orgs.filter(function (o) { return o.type !== 'BBL'; }).forEach(function (o) { St.contracts.push({ id: 'CTR-' + o.id.toUpperCase() + '-01', org: o.id, start: o.since, end: t + (o.id === 'p2' ? 20 : 200) * DAY,
-      prices: Object.fromEntries(PRODUCTS.map(function (p) { return [p.sku, p.cess + adj[o.id]]; })), credit: o.type === 'Partenaire' ? 12e6 : 8e6, delay: 7, period: o.id === 'd2' || o.id === 'p2' ? 'mensuelle' : 'hebdomadaire',
+      prices: Object.fromEntries(PRODUCTS.map(function (p) { return [p.sku, p.cess + adj[o.id]]; })), pvs: Object.fromEntries(PRODUCTS.map(function (p) { return [p.sku, p.pv]; })), credit: o.type === 'Partenaire' ? 12e6 : 8e6, delay: 7, period: o.id === 'd2' || o.id === 'p2' ? 'mensuelle' : 'hebdomadaire',
       returns: 'Invendus repris sous 30 jours', avenants: [], convs: [], history: [], status: 'actif' }); });
     St.orgs.filter(function (o) { return o.type !== 'BBL'; }).forEach(function (o) { St.attachHist.push({ org: o.id, partner: o.partner, com: o.com, mgr: o.mgr, from: o.since, to: null }); });
     var put = function (loc, sku, u) { St.stock[loc] = St.stock[loc] || {}; St.stock[loc][sku] = (St.stock[loc][sku] || 0) + u; };
@@ -688,13 +718,13 @@ function seed() {
         var p = c === 'com2' ? pick(core) : pick(Math.random() < .7 ? core : list); if (p.created > t - d * DAY) continue;
         var b0 = t - d * DAY; var ts = b0 - b0 % DAY + rnd(7.5, 17.5) * HOUR; var sold = Math.random() < (c === 'com1' ? .55 : .38);
         St.visits.push({ id: ref('VIS'), pdv: p.id, by: c, ts: ts, startTs: ts, endTs: ts + ri(8, 25) * 60000, gps: { acc: ri(4, 40), dist: ri(3, 70), demo: true }, photo: true, result: sold ? 'Vente réalisée' : pick(['Stock suffisant', 'Refus d’achat', 'PDV fermé']), status: 'valide', avail: {} });
-        p.lastVisit = Math.max(p.lastVisit || 0, ts);
+        p.lastVisit = p.lastEff = Math.max(p.lastVisit || 0, ts); p.firstVisit = Math.min(p.firstVisit || ts, ts);
       } });
     St.pdvs.filter(function (p) { return t - p.created < 30 * DAY; }).forEach(function (p) { if (Math.random() < .7 && !p.firstSale) { var pr = pick(PRODUCTS.filter(function (x) { return !x.alc || p.alc; })); addSale({ ts: p.created + DAY, seller: 'org:' + p.org, buyer: p.id, lines: [{ sku: pr.sku, units: PK * 2 }], by: p.com, deliv: 'livrée' }); } });
     St.alerts.push({ id: ref('ALT'), ts: t - 3 * HOUR, prio: 'P1', kind: 'Rupture critique', target: 'org:d1', sku: 'BBL-MGT-250', status: 'ouverte', note: 'Stock à 0 constaté à l’inventaire' });
     St.targets = { com1: { visites: 220, uniques: 70, nouveaux: 8, ca: 12000000 }, com2: { visites: 220, uniques: 60, nouveaux: 8, ca: 10000000 },
       p1: { volume: 600, ca: 5e6 }, d1: { volume: 700, ca: 6e6 }, d3: { volume: 400, ca: 3.5e6 }, p2: { volume: 450, ca: 4e6 }, d2: { volume: 600, ca: 5e6 } };
-    seedV5(t); seedVis(t);
+    seedV5(t); seedVis(t); St.params.suiviAt = t - 60 * DAY; suiviSweep(t);
     // grand livre : point de départ
     St.ledger = []; Object.keys(St.stock).forEach(function (loc) { Object.keys(St.stock[loc]).forEach(function (sku) { St.ledger.push({ ts: t - 71 * DAY, loc: loc, sku: sku, d: St.stock[loc][sku], b: 'stock', ref: 'INIT', why: 'Stock de départ (démo)', by: 'Système' }); }); });
     St.notifs = []; St.audit = [{ ts: t, who: 'Système', role: 'système', what: 'Jeu de données de démonstration généré (données fictives)' }];
@@ -888,13 +918,13 @@ var CMD = {
     must(open > 0, 'Aucune somme à recouvrer auprès de ce PDV.'); must(amt <= open, 'Montant supérieur à ce que le PDV doit encore (' + fmt(open) + ').');
     var r = { id: ref('REC'), ts: realTs(p.ts).ts, pdv: x.id, seller: p.seller, amount: amt, mode: p.mode, docRef: str(p.docRef, 80), by: actorKey(a), byName: who(), status: 'à confirmer', alloc: [], names: { pdv: x.name, by: actorKeyName(actorKey(a)), seller: locName(p.seller) } }, rest = amt, pf = recouvPf(r);
     L.forEach(function (s) { var k = Math.min(rest, saleOpen(s)); if (k <= 0) return; s.wait = (s.wait || 0) + k; rest -= k; r.alloc.push({ sale: s.id, x: k }); });
-    S.recouv.push(r); var t = x.name + ' · ' + fmt(amt) + ' · ' + r.mode; if (pf) gestsOf(pf).forEach(function (g) { notify(g.id, 'Recouvrement à confirmer', t + ' · encaissé par ' + r.names.by); }); else notify('mgr', 'Recouvrement sans gestionnaire', t + ' · rattachez ' + r.names.by + ' à une gestionnaire'); if (sellerKey(r.seller) !== r.by) notify(sellerKey(r.seller), 'Recouvrement auprès d’un PDV', t);
+    S.recouv.push(r); if (suiviLink(r)) suiviRecouv(r.suivi); var t = x.name + ' · ' + fmt(amt) + ' · ' + r.mode; if (pf) gestsOf(pf).forEach(function (g) { notify(g.id, 'Recouvrement à confirmer', t + ' · encaissé par ' + r.names.by); }); else notify('mgr', 'Recouvrement sans gestionnaire', t + ' · rattachez ' + r.names.by + ' à une gestionnaire'); if (sellerKey(r.seller) !== r.by) notify(sellerKey(r.seller), 'Recouvrement auprès d’un PDV', t);
     audit('Recouvrement ' + r.id + ' déclaré : ' + t); return { id: r.id, msg: 'Recouvrement de ' + fmt(amt) + ' enregistré : à confirmer par la gestionnaire' + (pf ? '' : ' (aucune ne vous est rattachée : le DCM est prévenu)') }; },
   recouvConfirm: function (p, a) { var r = recouvForGest(p, a);
-    r.alloc.forEach(function (l) { var s = saleById(l.sale); s.wait -= l.x; s.paid += l.x; }); r.status = 'confirmé'; r.confTs = now(); r.confBy = who(); recouvNotify(r, 'Recouvrement confirmé', '');
+    r.alloc.forEach(function (l) { var s = saleById(l.sale); s.wait -= l.x; s.paid += l.x; }); r.status = 'confirmé'; r.confTs = now(); r.confBy = who(); suiviRecouv(r.suivi); recouvNotify(r, 'Recouvrement confirmé', '');
     audit('Recouvrement ' + r.id + ' confirmé (' + fmt(r.amount) + ')'); return { msg: 'Recouvrement de ' + fmt(r.amount) + ' confirmé' }; },
   recouvReject: function (p, a) { var r = recouvForGest(p, a); must(str(p.reason), 'Motif obligatoire.');
-    r.alloc.forEach(function (l) { saleById(l.sale).wait -= l.x; }); r.status = 'rejeté'; r.reason = str(p.reason, 300); r.confTs = now(); r.confBy = who(); recouvNotify(r, 'Recouvrement rejeté', ' · ' + r.reason);
+    r.alloc.forEach(function (l) { saleById(l.sale).wait -= l.x; }); r.status = 'rejeté'; r.reason = str(p.reason, 300); r.confTs = now(); r.confBy = who(); suiviRecouv(r.suivi); recouvNotify(r, 'Recouvrement rejeté', ' · ' + r.reason);
     audit('Recouvrement ' + r.id + ' rejeté : ' + r.reason); return { msg: 'Recouvrement rejeté : la somme reste due par le PDV' }; },
   /* ----- commissions ----- */
   commValidate: function (p, a) { needRole(a, ['manager']); var L = S.comm.filter(function (c) { return c.ben === p.org && c.state === 'acquise'; }); must(L.length, 'Aucune commission acquise à valider.');
@@ -918,6 +948,9 @@ var CMD = {
     audit('Prix de ' + o.name + dt_ + ' · ' + full); notify('org:' + o.id, 'Nouveaux prix', full + dt_);
     if (pub) goalKids(o.id).team.concat(o.com ? [o.com] : []).forEach(function (k) { notify(k, 'Nouveau prix conventionnel', (k === o.com ? shortName(o.id) + ' · ' : '') + pub + dt_); }); // jamais les prix de cession
     return { msg: 'Prix enregistrés' }; },
+  /* annule les prix programmés d'une structure, pas encore appliqués ; ils restent dans l'historique */
+  pricesCancel: function (p, a) { needRole(a, ['manager']); var o = org(p.org), c = o && contractOf(o.id); must(c, 'Structure introuvable ou sans contrat.'); var t = now(), n = {}, L = (c.avenants || []).concat(c.convs || []).filter(function (x) { return x.from > t && !x.cancel; }); must(L.length, 'Aucun prix programmé.');
+    L.forEach(function (x) { x.cancel = t; n[x.sku] = 1; }); var w = Object.keys(n).map(function (s) { return P(s).short; }).join(', '); audit('Prix programmés annulés : ' + o.name + ' · ' + w); ['org:' + o.id].concat(goalKids(o.id).team, o.com ? [o.com] : []).forEach(function (k) { notify(k, 'Prix programmés annulés', shortName(o.id) + ' · ' + w + ' : les prix actuels restent valables'); }); return { msg: 'Prix programmés annulés' }; },
   contractUpdate: function (p, a) { needRole(a, ['manager']); var c = S.contracts.find(function (z) { return z.id === p.ctr; }); must(c, 'Contrat introuvable.');
     var end = +p.end, credit = intOf(p.credit), delay = intOf(p.delay); must(end && end > c.start, 'Date de fin invalide.'); must(credit >= 0, 'Plafond de crédit invalide.'); must(delay >= 1 && delay <= 120, 'Délai de versement invalide (1 à 120 j).');
     must(['hebdomadaire', 'mensuelle'].indexOf(p.period) >= 0, 'Périodicité invalide.');
@@ -935,7 +968,7 @@ var CMD = {
     var credit = intOf(p.credit); if (isNaN(credit) || credit <= 0) credit = 3e6; var adj = intOf(p.adj); if (isNaN(adj)) adj = 200;
     var id = 'o' + Math.random().toString(36).slice(2, 7);
     S.orgs.push({ id: id, type: p.type, name: name, city: p.city, com: p.com, mgr: 'mgr1', partner: null, pf: g.pf, since: now(), phone: str(p.phone, 30), zone: str(p.zone, 80) });
-    S.contracts.push({ id: 'CTR-' + id.toUpperCase() + '-01', org: id, start: now(), end: now() + 365 * DAY, prices: Object.fromEntries(PRODUCTS.map(function (x) { return [x.sku, x.cess + adj]; })), credit: credit, delay: 7, period: 'hebdomadaire', returns: 'Invendus repris sous 30 jours', avenants: [], convs: [], history: [], status: 'actif' });
+    S.contracts.push({ id: 'CTR-' + id.toUpperCase() + '-01', org: id, start: now(), end: now() + 365 * DAY, prices: Object.fromEntries(PRODUCTS.map(function (x) { return [x.sku, x.cess + adj]; })), pvs: Object.fromEntries(PRODUCTS.map(function (x) { return [x.sku, x.pv]; })), credit: credit, delay: 7, period: 'hebdomadaire', returns: 'Invendus repris sous 30 jours', avenants: [], convs: [], history: [], status: 'actif' });
     S.attachHist.push({ org: id, partner: null, com: p.com, mgr: 'mgr1', from: now(), to: null }); S.stock['org:' + id] = {}; S.targets[id] = { volume: intOf(p.volume) || 0, ca: intOf(p.ca) || 0 };
     audit('Création de ' + p.type.toLowerCase() + ' « ' + name + ' » : commercial BBL ' + uname(p.com) + ', gestionnaire ' + g.name + ' (portefeuille ' + pfById(g.pf).name + ')');
     gestsOf(g.pf).forEach(function (u) { notify(u.id, 'Nouvelle structure dans votre portefeuille', name); }); notify(p.com, 'Nouvelle structure rattachée', name);
@@ -991,11 +1024,15 @@ var CMD = {
     if (p.dec === 'confirmé') [n.createdBy, n.com].filter(function (k, i, A) { return k && A.indexOf(k) === i; }).forEach(function (k) { notify(k, 'Doublon de PDV confirmé', n.name + ' · ' + n.code + ' : déjà enregistré, il ne compte plus dans vos nouveaux PDV'); });
     return { msg: p.dec === 'confirmé' ? 'Doublon confirmé : retiré du recrutement' : 'Alerte rejetée : ce sont deux PDV différents' }; },
   productUpdate: function (p, a) { needRole(a, ['manager']); var x = PRODUCTS.find(function (z) { return z.sku === p.sku; }); must(x, 'Produit inconnu.'); var c = intOf(p.cess), v = intOf(p.pv);
-    must(c > 0 && v > 0, 'Prix invalides.'); var old = x.cess + ' / ' + x.pv; x.cess = c; x.pv = v; audit('Catalogue ' + x.sku + ' : cession/PV ' + old + ' → ' + c + ' / ' + v + ' (les contrats existants ne sont pas modifiés)'); return { msg: 'Catalogue mis à jour' }; },
+    must(c > 0 && v > 0, 'Prix invalides.'); must(v >= c, 'Le prix de vente est inférieur au prix d’achat.'); if (c === x.cess && v === x.pv) return { msg: 'Aucun prix modifié' }; var old = x.cess + ' / ' + x.pv; x.hist = (x.hist || []).concat([{ ts: now(), by: who(), old: { cess: x.cess, pv: x.pv } }]); x.cess = c; x.pv = v; audit('Catalogue ' + x.sku + ' : cession/PV ' + old + ' → ' + c + ' / ' + v + ' (les contrats existants ne sont pas modifiés)'); return { msg: 'Catalogue mis à jour' }; },
   paramsSave: function (p, a) { needRole(a, ['manager']); var pr = S.params; var low = intOf(p.lowPacks), ret = intOf(p.retardDays), wd = intOf(p.wowDrop), md = intOf(p.momDrop), gd = intOf(p.gpsMaxDist), sc = intOf(p.stagnationConquete);
     must(low >= 0 && low <= 10000, 'Seuil de stock invalide.'); must(ret >= 1 && ret <= 365, 'Retard de versement invalide.'); must(wd >= 1 && wd <= 100 && md >= 1 && md <= 100, 'Seuils de baisse invalides (1 à 100 %).'); must(gd >= 20 && gd <= 5000, 'Distance GPS invalide (20 à 5000 m).');
     pr.lowPacks = low; pr.retardDays = ret; pr.wowDrop = wd; pr.momDrop = md; pr.gpsMaxDist = gd; if (!isNaN(sc)) pr.stagnationConquete = sc; pr.versementValidation = !!p.versementValidation;
     audit('Paramètres modifiés (stock faible ' + low + ' pk, retard ' + ret + ' j, WoW −' + wd + ' %, MoM −' + md + ' %, GPS ' + gd + ' m, confirmation des versements ' + (pr.versementValidation ? 'oui' : 'non') + ')'); return { msg: 'Paramètres enregistrés' }; },
+  /* seuils du suivi des PDV (jours sans visite) : DCM seul, appliqués tout de suite */
+  suiviParams: function (p, a) { needRole(a, ['manager']); var T = [p.a, p.b, p.c].map(intOf); must(T.every(function (x) { return Number.isInteger(x) && x >= 1 && x <= 365; }), 'Seuils invalides (1 à 365 jours).'); must(T[0] < T[1] && T[1] < T[2], 'Les seuils doivent augmenter : vigilance, puis critique, puis priorité absolue.');
+    var o = suiviTh(); if (T.join() === o.join()) return { msg: 'Seuils inchangés' }; S.params.suivi = T; S.params.suiviAt = now(); audit('Suivi des PDV : seuils ' + o.join(' / ') + ' → ' + T.join(' / ') + ' jours'); suiviSweep(now()); return { msg: 'Seuils enregistrés : J+' + T.join(', J+') }; },
+  suiviSweep: function (p, a) { needRole(a, ['system', 'manager']); return { quiet: true, n: suiviSweep(now()) }; },
   alertResolve: function (p, a) { needRole(a, ['manager', 'commercial']); var al = S.alerts.find(function (x) { return x.id === p.id; }); must(al && al.status !== 'résolue', 'Alerte déjà traitée.');
     if (a.role === 'commercial') { var pp = pdv(al.target); must(pp && pp.com === a.ref, 'Alerte hors de votre portefeuille.'); }
     al.status = 'résolue'; al.resolvedAt = now(); al.note += ' · traitée par ' + who() + (str(p.note) ? ' : ' + str(p.note, 200) : ''); audit('Alerte ' + al.id + ' traitée'); return { msg: 'Alerte marquée comme traitée' }; },
@@ -1009,23 +1046,30 @@ var CMD = {
     // commercial BBL : jamais bloqué faute de structure rattachée — le PDV est livré par l'une de SES structures ou directement par BBL
     else { o = org(p.org); must(o && (o.type === 'BBL' || o.com === a.ref), 'Choisissez le distributeur ou le partenaire qui livrera ce PDV (ou BBL en direct).'); }
     // garde-fou anti-doublon côté serveur : un PDV quasi certainement identique n'est jamais recréé sans confirmation explicite du commercial
-    var dup = pdvMatch({ name: name, tel: p.tel, lat: p.lat, lng: p.lng, phash: p.phash, gerant: p.gerant }).filter(function (c) { return c.level === 'sûr'; })[0];
-    if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');
-    if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : ' Faites la visite sur ce PDV.'));
+    // position contrôlée avant enregistrement : à 50 m près ou mieux, sinon le PDV est créé sans position et la prochaine visite précise la fixera
+    var late = !!p.offline, g = cleanGps({ lat: p.lat, lng: p.lng, acc: p.acc, at: p.at }), gOk = !!g && g.lat != null && g.acc != null && g.acc <= GPS_REF_ACC, gNear = !!g && g.lat != null && (g.acc || 0) <= 100; must(late || !g || !g.err, 'Coordonnées GPS hors Côte d’Ivoire.');
+    var dup = pdvMatch({ name: name, tel: p.tel, lat: gNear ? g.lat : null, lng: gNear ? g.lng : null, phash: p.phash, gerant: p.gerant }).filter(function (c) { return c.level === 'sûr'; })[0];
+    // une alerte, jamais un blocage : l'auteur peut confirmer qu'il s'agit d'un autre PDV, le DCM est alors prévenu. Création faite hors connexion : enregistrée (la visite en dépend), DCM prévenu
+    if (dup && !p.confirmNew && !late && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + '). Vérifiez avec votre commercial BBL.');
+    if (dup && !p.confirmNew && !late) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : dup.com !== a.ref ? ' Il est suivi par un autre commercial BBL.' : ' Faites la visite sur ce PDV.'));
     var city = cityName(p.city) || 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
-    var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(inCI(lat, lng), 'Coordonnées GPS hors Côte d’Ivoire.');
+    var lat = gOk ? g.lat : null, lng = gOk ? g.lng : null;
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
-    var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
-      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: lat != null && p.acc != null ? Math.max(1, Math.round(+p.acc) || 1) : null, gpsTs: lat != null ? now() : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
-    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
-    var sus = dupPairs(x)[0]; if (sus) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + sus.o.name + ' (' + sus.o.code + ') · ' + sus.why.join(', '));
-    if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
+    var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++; // identifiant choisi par le téléphone : la visite continue sur ce PDV même sans réseau
+    var pid = /^pdvt[a-z0-9]{12,24}$/.test(p.id || '') ? p.id : 'pdv' + n + 'n'; must(!pdv(pid), 'Ce point de vente est déjà enregistré.');
+    var at0 = late ? realTs(p.ts).ts : now(), x = { id: pid, code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
+      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: gOk ? g.acc : null, gpsTs: gOk ? g.at || now() : null, gpsRej: g && g.lat != null && !gOk ? g.acc || null : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: at0, firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
+    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + (p.confirmNew ? ' écartée par ' + (bySt ? 'la structure' : 'le commercial') : ' non vérifiée : créé hors connexion') + ')' : ''));
+    var sus = dupPairs(pdv(x.id))[0]; if (sus) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + sus.o.name + ' (' + sus.o.code + ') · ' + sus.why.join(', ')); else if (dup) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + dup.name + ' (' + dup.code + ') · ' + dup.reasons.join(', '));
+    if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat != null ? ((gpsIssue(x) || {}).k === 'ville' ? ' (attention, position ' + gpsIssue(x).t.toLowerCase() + ')' : '') : x.gpsRej ? ' (position trop imprécise, ±' + x.gpsRej + ' m : non retenue, elle sera fixée à la prochaine visite)' : ' (sans position GPS : à compléter lors de la prochaine visite)') + ' — la première vente l’activera' }; },
   /* correction du type d'un PDV déjà enregistré : son commercial BBL ou le DCM ; ancien et nouveau type gardés au journal */
   pdvType: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.');
     must(PDV_TYPES.indexOf(p.type) >= 0, 'Choisissez un type dans la liste.'); must(p.type !== x.type, 'Ce PDV est déjà enregistré comme « ' + x.type + ' ».');
     var old = x.type; x.type = p.type; audit('Type du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + old + ' → ' + x.type); if (isMgr(a) && x.com) notify(x.com, 'Type de PDV corrigé', x.name + ' · ' + old + ' → ' + x.type);
     return { msg: 'Type corrigé : ' + x.type }; },
+  /* ville et commune mal saisies : mêmes droits que le type */
+  pdvPlace: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.'); var c = cityName(p.city), m = str(p.commune, 60); must(c, 'Ville obligatoire.'); must(m, 'Commune / quartier obligatoire.');
+    must(c !== x.city || m !== x.commune, 'Aucun changement.'); audit('Lieu du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + x.commune + ', ' + x.city + ' → ' + m + ', ' + c); x.city = c; x.commune = m; return { msg: 'Lieu corrigé : ' + m + ', ' + c }; },
   /* gérant et téléphone d'un PDV : son commercial BBL ou le DCM ; servent aussi à repérer les doublons */
   pdvContact: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.'); var g = str(p.gerant, 80) || '', t = str(p.tel, 30) || '—';
     must(g !== (x.gerant || '') || t !== x.phone, 'Aucun changement.'); audit('Contact du PDV « ' + x.name + ' » (' + x.code + ') : gérant ' + (x.gerant || '—') + ' → ' + (g || '—') + ', téléphone ' + x.phone + ' → ' + t); x.gerant = g; x.phone = t; return { msg: 'Fiche mise à jour' }; },
@@ -1060,12 +1104,13 @@ var CMD = {
     var w = demandLines(p.wait); if (w.length) { var dm = addDemand(a.role === 'commercial' && p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org, x, w, a, v.id, ts); v.demand = dm.id; msg += ' · en attente de stock : ' + demandText(dm); }
     var vr = visitVisibility(p, a, x, v, ts, gps);
     if (vr && vr.dep.length) msg += ' · ' + vr.dep.reduce(function (s0, d) { return s0 + d.qty; }, 0) + ' support(s) de visibilité ' + (vr.pending ? 'en attente de régularisation (stock insuffisant)' : 'déployé(s)');
-    if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts);
+    if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts); x.firstVisit = Math.min(x.firstVisit || ts, ts);
     var meName = a.role === 'commercial' ? me.name : actorKeyName(key);
     x.stock = {}; Object.keys(v.avail).forEach(function (k) { var s = v.avail[k]; if (s) x.stock[k] = s === 'present' ? 1 : 0; }); x.stockAt = ts;
     Object.keys(v.avail).filter(function (k) { return v.avail[k] === 'absent'; }).forEach(function (k) { if (!S.alerts.some(function (al) { return al.target === x.id && al.sku === k && al.status !== 'résolue'; })) {
       S.alerts.push({ id: ref('ALT'), ts: ts, prio: x.classe === 'A' ? 'P1' : 'P2', kind: 'Rupture confirmée', target: x.id, sku: k, status: 'ouverte', note: 'Constatée en visite par ' + meName });
       ['mgr', x.com, 'org:' + x.org].concat(a.role === 'cdi' ? [a.ref] : []).forEach(function (t) { notify(t, 'Rupture ' + (x.classe === 'A' ? 'P1' : 'P2') + ' — ' + P(k).short, x.name); }); } });
+    msg += suiviVisit(x, v, lines.length ? saleById(v.sale) : null);
     audit('Visite ' + v.id + ' chez ' + x.name + (flags.length ? ' (à vérifier : ' + flags.join(', ') + ')' : ''));
     if (flags.length) msg += ' · à vérifier : ' + flags.join(', ');
     return { id: v.id, msg: msg }; },
@@ -1276,8 +1321,9 @@ function pilotScope(a, q) {
   else { sc.kind = 'nat'; sc.name = 'National'; sc.orgs = ACTORS().map(ido); var C = COMS().map(ido); sc.coms = C; sc.ids = C; sc.vids = C.concat(sc.orgs);
     sc.locs = ['dir'].concat(S.users.filter(function (x) { return x.role === 'GEST' && x.status !== 'inactif'; }).map(function (x) { return 'gst:' + x.id; }), S.users.filter(function (x) { return x.role === 'COM' && (x.status !== 'inactif' || totalUnits('com:' + x.id)); }).map(function (x) { return 'com:' + x.id; }), sc.orgs.map(onLoc));
     S_ = V_ = P_ = function () { return true; }; }
-  if (q.reg || q.city || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (p) { if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[p.id] = 1; }); }
+  if (q.reg || q.city || q.cmn || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (d) { var p = d.dupOf && pdv(d.dupOf) || d; if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.cmn || p.commune === q.cmn) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[d.id] = 1; }); }
   var F = sc.F, wrapS = function (f) { return function (s) { return (!F || F[s.buyer]) && f(s); }; }, wrapV = function (f) { return function (v) { return !v.open && v.status !== 'contestée' && (!F || F[v.pdv]) && f(v); }; };
+  sc.sui = function (r) { return (!F || F[r.pdv]) && (sc.kind === 'cdi' ? r.cdi === id : sc.kind === 'com' ? r.com === id : sc.kind === 'org' ? r.org === id : sc.kind === 'pf' ? sc.orgs.indexOf(r.org) >= 0 : true); };
   sc.sale = wrapS(S_); sc.visit = wrapV(V_); sc.pdv = function (p) { return !p.dupOf && (!F || !!F[p.id]) && P_(p); }; if (sc.net) sc.net = { sale: wrapS(sc.net.sale), visit: wrapV(sc.net.visit) }; if (sc.direct) sc.direct = wrapS(sc.direct);
   return sc;
 }
@@ -1286,12 +1332,114 @@ var soldVisit = function (v) { return !!v.sale || ['Vente réalisée', 'Commande
 function saleTotals(L, sku) { var r = { n: 0, ca: 0, packs: 0, by: {}, pdv: {} }; L.forEach(function (s) { var on = false; s.lines.forEach(function (l) { if (sku && l.sku !== sku) return; on = true; var b = r.by[l.sku] || (r.by[l.sku] = { ca: 0, packs: 0, pdv: {} }), k = l.units / P(l.sku).upp; b.ca += l.total; b.packs += k; b.pdv[s.buyer] = 1; r.ca += l.total; r.packs += k; });
   if (on) { r.n++; r.pdv[s.buyer] = (r.pdv[s.buyer] || 0) + 1; } }); r.buyers = Object.keys(r.pdv).length; return r; }
 function pilotSales(sc, a, b, pred) { var f = pred || sc.sale; return saleTotals(S.sales.filter(function (s) { return s.ts >= a && s.ts < b && f(s); }), sc.sku); }
+/* identifiant unique d'un PDV : un doublon confirmé est compté avec le PDV d'origine */
+function pdvKeys() { var D = {}; S.pdvs.forEach(function (p) { if (p.dupOf) D[p.id] = p.dupOf; }); return function (id) { return D[id] || id; }; }
+/* ============ Qualité des visites : récurrence ou expansion ============
+   first : date de la toute première visite de chaque PDV, par n'importe quel acteur (gardée sur la fiche : la même pour tous les profils). */
+function visitIndex() {
+  var key = pdvKeys(), F = {}, put = function (id, ts) { var k = key(id); if (ts && (!F[k] || ts < F[k])) F[k] = ts; };
+  S.pdvs.forEach(function (p) { put(p.id, p.firstVisit); }); S.visits.forEach(function (v) { if (!v.open && v.status !== 'contestée') put(v.pdv, v.ts); }); return { key: key, first: F };
+}
+/* indicateurs d'un périmètre sur [a, b[ ; portefeuille : PDV du périmètre créés avant b */
+function visitStats(sc, a, b, ix) {
+  var V = sc.vAll || (sc.vAll = S.visits.filter(sc.visit)), D = sc.dAll || (sc.dAll = S.pdvs.filter(sc.pdv)), A = sc.sAll || (sc.sAll = S.sales.filter(sc.sale)), U = {}, sold = {}, n = 0, inP = function (x) { return x >= a && x < b; };
+  V.forEach(function (v) { if (inP(v.ts)) { var k = ix.key(v.pdv); n++; U[k] = (U[k] || 0) + 1; } }); A.forEach(function (s) { if (inP(s.ts) && (!sc.sku || s.lines.some(function (l) { return l.sku === sc.sku; }))) sold[ix.key(s.buyer)] = 1; });
+  var ids = Object.keys(U), first = ids.filter(function (k) { return ix.first[k] >= a; }), pf = D.filter(function (p) { return p.created < b; }), miss = pf.filter(function (p) { return !U[p.id]; }), again = ids.filter(function (k) { return U[k] > 1; }).length, d = ids.length;
+  return { U: U, sold: sold, firstIds: first, missedIds: miss.map(function (p) { return p.id; }), pf: pf, a: a, b: b, visits: n, distinct: d, first: first.length, already: d - first.length, created: D.filter(function (p) { return inP(p.created); }).length, newSold: first.filter(function (k) { return sold[k]; }).length,
+    portfolio: pf.length, missed: miss.length, inPf: pf.length - miss.length, cover: pf.length ? roOf(pf.length - miss.length, pf.length) : null, again: again, revisit: d ? roOf(again, d) : null, freq: d ? Math.round(n / d * 10) / 10 : null };
+}
+/* n périodes avant ; dates libres : même nombre de jours juste avant */
+function periodBefore(per) { if (per.kind === 'perso') { var n = per.b - per.a; return { kind: 'perso', a: per.a - n, b: per.a }; } return pilotPeriod({ per: per.kind, d: dayKey(per.a - DAY) }, per.a); }
+/* période et période précédente, à durée égale si la période est en cours ; verdict : ce que l'évolution veut dire */
+function visitReport(sc, per, ix) {
+  ix = ix || visitIndex(); var p = periodBefore(per), pb = per.over ? p.b : Math.min(p.b, p.a + per.end - per.a), c = visitStats(sc, per.a, per.end, ix), o = visitStats(sc, p.a, pb, ix), v, up = c.distinct > o.distinct;
+  var dp = c.distinct + ' PDV distincts contre ' + o.distinct + ' à la période précédente', f = c.first + ' visité(s) pour la première fois';
+  if (!c.visits) v = { k: 'rien', label: 'Aucune visite', txt: o.visits ? 'Aucune visite sur la période, contre ' + o.visits + ' à la période précédente.' : 'Aucune visite sur la période.' };
+  else if (!o.visits) v = { k: 'neuf', label: 'Pas de comparaison', txt: 'Aucune visite à la période précédente. ' + c.distinct + ' PDV distincts visités, dont ' + f + '.' };
+  else if (up && c.first) v = { k: 'exp', label: 'Expansion', txt: 'La couverture s’élargit : ' + dp + ', dont ' + f + '.' };
+  else if (up) v = { k: 'ret', label: 'Retour vers des PDV connus', txt: dp + ', mais tous avaient déjà été visités : le réseau est mieux suivi, sans prospection.' };
+  else if (c.visits >= o.visits) v = { k: 'rec', label: 'Récurrence', txt: c.visits + ' visites contre ' + o.visits + ', sans élargir la couverture : ' + dp + ', dont ' + f + '.' };
+  else v = { k: 'bas', label: c.distinct < o.distinct ? 'Recul' : 'Moins de visites', txt: c.visits + ' visites contre ' + o.visits + ' ; ' + dp + ', dont ' + f + '.' };
+  return { cur: c, prev: o, pw: [p.a, pb], verdict: v };
+}
+/* ============ Suivi des PDV après approvisionnement ============
+   Un PDV livré doit être revu régulièrement. Compteur : jours depuis la dernière visite effective et géolocalisée (à défaut, depuis la première livraison).
+   Trois niveaux, seuils du DCM (params.suivi) : 1 vigilance, 2 critique, 3 priorité absolue. S.suivi garde chaque alerte, ouverte, traitée ou annulée. */
+var SUIVI_DEF = [14, 21, 30], SUIVI_LBL = ['', 'Vigilance', 'Critique', 'Priorité absolue'], SUIVI_BAD = ['GPS indisponible', 'position éloignée', 'précision GPS faible'];
+var suiviTh = function () { return (S.params || {}).suivi || SUIVI_DEF; };
+var suiviDays = function (base, t) { return Math.max(0, Math.floor((t - base) / DAY)); };
+function suiviLevel(d) { var T = suiviTh(); return d >= T[2] ? 3 : d >= T[1] ? 2 : d >= T[0] ? 1 : 0; }
+/* visite terminée, avec une position relevée près du PDV */
+function geoVisit(v) { var g = v.gps; return !v.open && v.status !== 'contestée' && !!g && !g.err && (g.lat != null || g.dist != null) && !(v.flags || []).some(function (f) { return SUIVI_BAD.indexOf(f) >= 0; }); }
+/* livraisons réellement reçues par chaque PDV : première et dernière, avec les quantités */
+function suppliesOf(key) {
+  var M = {}, R = {}; S.moves.forEach(function (m) { if (m.sale) M[m.sale] = m; });
+  S.sales.forEach(function (s) { if (String(s.deliv || '').indexOf('livrée') !== 0) return; var m = M[s.id], ts = m && !m.direct && m.recTs || s.ts, k = key(s.buyer), r = R[k] || (R[k] = { first: ts, last: 0 }); if (ts < r.first) r.first = ts;
+    if (ts >= r.last) { r.last = ts; r.sale = s.id; r.lines = (m ? m.lines : s.lines).map(function (l) { return { sku: l.sku, units: l.received == null ? l.units : l.received }; }).filter(function (l) { return l.units > 0; }); } }); return R;
+}
+/* met les alertes à jour à l'instant t : ouverture, changement de niveau, annulation. only : un seul PDV, ouverture seulement. dry : dit s'il y a quelque chose à faire. */
+function suiviSweep(t, only, dry) {
+  var key = pdvKeys(), SU = suppliesOf(key), T = suiviTh(), at = S.params.suiviAt || 0, last = {}, act = {}, P0 = {}, N = {}, n = 0; S.suivi = S.suivi || [];
+  S.pdvs.forEach(function (p) { P0[p.id] = p; var k = key(p.id); if (p.lastEff > (last[k] || 0)) last[k] = p.lastEff; }); S.suivi.forEach(function (r) { if (r.status === 'active') act[r.pdv] = r; });
+  var drop = function (r, why) { n++; if (dry) return; r.status = 'annulée'; r.why = why; r.closeTs = t; }, tell = function (k, lv, p, d) { if (!k) return; var o = N[k] || (N[k] = {}); (o[lv] || (o[lv] = [])).push([d, p.name]); };
+  if (!only) Object.keys(act).forEach(function (k) { if (!P0[k] || P0[k].dupOf) { drop(act[k], 'PDV en double'); delete act[k]; } });
+  S.pdvs.forEach(function (p) {
+    if (p.dupOf || (only && (p.id !== only || act[only])) || (dry && n)) return; var s = SU[p.id], r = act[p.id]; if (!s) { if (r) drop(r, 'livraison annulée'); return; }
+    var base = Math.max(last[p.id] || 0, s.first), d = suiviDays(base, t), lv = suiviLevel(d); if (r && base > r.base) { drop(r, 'visite déjà enregistrée'); r = null; } if (!lv) { if (r) drop(r, 'seuils modifiés'); return; }
+    var cd = cdiOf(p), cu = cd && user(cd), co = p.com || null, sup = { ts: s.last, sale: s.sale, lines: s.lines }; if (!cu || cu.status === 'inactif') cd = null;
+    if (!r || r.lv !== lv || r.com !== co || r.cdi !== cd || r.org !== p.org || !r.sup || r.sup.sale !== sup.sale || r.sup.ts !== sup.ts) n++; else return; if (dry) return;
+    if (!r) { r = { id: ref('SUI'), pdv: p.id, name: p.name, base: base, ts: Math.max(base + T[0] * DAY, at), lv: 0, hist: [], status: 'active' }; S.suivi.push(r); }
+    r.com = co; r.cdi = cd; r.org = p.org; r.sup = sup; var up = lv > r.lv; for (var i = r.lv + 1; i <= lv; i++) if (!r.hist.some(function (h) { return h.lv === i; })) r.hist = r.hist.concat([{ lv: i, ts: Math.max(base + T[i - 1] * DAY, at) }]); r.lv = lv;
+    // commercial responsable ; dès le niveau critique, sa hiérarchie (structure et commercial BBL) ; en priorité absolue, le DCM
+    if (up) { var K = [cd || co]; if (lv >= 2) K = K.concat([org(p.org) && p.org !== 'dir' ? 'org:' + p.org : 'mgr', co]); if (lv === 3) K.push('mgr'); K.filter(function (k, i) { return k && K.indexOf(k) === i; }).forEach(function (k) { tell(k, lv, p, d); }); } });
+  if (!dry && !only) Object.keys(N).forEach(function (k) { [3, 2, 1].forEach(function (lv) { var L = N[k][lv]; if (!L) return; L.sort(function (x, y) { return y[0] - x[0]; }); notify(k, SUIVI_LBL[lv] + ' : ' + (L.length > 1 ? L.length + ' PDV sans visite' : 'PDV sans visite') + ' depuis ' + T[lv - 1] + ' jours ou plus', L.slice(0, 5).map(function (x) { return x[1] + ' (' + x[0] + ' j)'; }).join(', ') + (L.length > 5 ? ' et ' + (L.length - 5) + ' autre(s)' : '') + (lv === 3 && k === 'mgr' ? ' · action corrective à décider' : ' · à visiter')); }); });
+  return n;
+}
+/* visite terminée : lève l'alerte si elle est géolocalisée auprès du PDV, même sans vente. Une visite transmise en retard compte à sa vraie date. Renvoie le message à afficher. */
+function suiviVisit(x, v, sale) {
+  S.suivi = S.suivi || []; var k = pdvKeys()(x.id), has = function () { return S.suivi.filter(function (r) { return r.pdv === k && r.status !== 'annulée' && r.base <= v.ts && (r.status === 'active' || r.closeTs > v.ts); }).pop(); };
+  if (!geoVisit(v)) return S.suivi.some(function (r) { return r.pdv === k && r.status === 'active'; }) ? ' · alerte de suivi maintenue : la visite doit être géolocalisée devant le PDV' : '';
+  suiviSweep(v.ts, k); var r = has(); x.lastEff = Math.max(x.lastEff || 0, v.ts); if (!r) return '';
+  if (v.ts < r.ts) { r.status = 'annulée'; r.why = 'visite faite avant l’alerte, transmise plus tard'; r.closeTs = v.ts; return ''; }
+  var H = r.hist.filter(function (h) { return h.ts <= v.ts; }), lv = H.length ? H[H.length - 1].lv : 1; if (lv < r.lv) { r.hist = H; r.lv = lv; }
+  Object.assign(r, { status: 'traitée', closeTs: v.ts, endTs: v.endTs || v.ts, visit: v.id, by: v.by, byName: actorKeyName(v.by), days: suiviDays(r.base, v.ts), delay: v.ts - r.ts, sold: soldVisit(v), sale: v.sale || null, ca: sale ? sale.amount : 0, rc: 0, rw: 0 });
+  S.recouv.forEach(function (z) { if (!z.suivi) suiviLink(z); }); suiviRecouv(r.id);
+  audit('Alerte de suivi ' + r.id + ' (' + r.name + ') levée par la visite ' + v.id + ' : ' + r.days + ' jours sans visite, traitée en ' + durTxt(r.delay)); if (r.lv === 3 && v.by !== 'mgr') notify('mgr', 'PDV revisité', r.name + ' · par ' + r.byName + ' après ' + r.days + ' jours sans visite');
+  return ' · alerte de suivi levée';
+}
+var durTxt = function (ms) { var h = Math.round(ms / HOUR); return h < 48 ? h + ' h' : Math.round(ms / DAY) + ' jours'; };
+/* recouvrement fait pendant la visite de traitement (ou dans l'heure qui suit), par la même personne */
+function suiviLink(z) { var key = pdvKeys(), r = (S.suivi || []).find(function (r) { return r.status === 'traitée' && r.by === z.by && r.pdv === key(z.pdv) && z.ts >= r.closeTs && z.ts <= r.endTs + HOUR; }); if (r) z.suivi = r.id; return r; }
+function suiviRecouv(id) { var r = id && (S.suivi || []).find(function (x) { return x.id === id; }); if (!r) return; r.rc = r.rw = 0; S.recouv.forEach(function (z) { if (z.suivi === id) { if (z.status === 'confirmé') r.rc += z.amount; else if (z.status === 'à confirmer') r.rw += z.amount; } }); }
+/* alertes ouvertes d'un périmètre, avec ce qu'il faut pour agir, de la plus grave à la moins grave */
+function suiviActive(sc, t) {
+  t = t || now(); var D = {}; pdvDebts().forEach(function (d) { D[d.pdv] = (D[d.pdv] || 0) + d.open; });
+  return (S.suivi || []).filter(function (r) { return r.status === 'active' && sc.sui(r); }).map(function (r) { var d = suiviDays(r.base, t), p = pdv(r.pdv); return { r: r, p: p, d: d, lv: Math.max(1, suiviLevel(d)), resp: r.cdi || r.com, last: p && p.lastEff || null, open: D[r.pdv] || 0 }; }).sort(function (x, y) { return y.d - x.d || x.r.name.localeCompare(y.r.name, 'fr'); });
+}
+/* indicateurs sur [a, b[. Taux de traitement : alertes traitées / (ouvertes au début + générées). Récurrent : au moins 2 alertes sur 90 jours. */
+function suiviStats(sc, a, b) {
+  var L = sc.uAll || (sc.uAll = (S.suivi || []).filter(function (r) { return r.status !== 'annulée' && sc.sui(r); })), R = { gen: 0, start: 0, done: 0, open: 0, lv: [0, 0, 0, 0], ca: 0, sold: 0, rc: 0, rw: 0, treated: [], again: [] }, dl = 0, C = {};
+  L.forEach(function (r) { var c = r.status === 'traitée' ? r.closeTs : Infinity; if (r.ts >= b) return; if (r.ts >= b - 90 * DAY) C[r.pdv] = (C[r.pdv] || 0) + 1; if (r.ts >= a) R.gen++; else if (c >= a) R.start++;
+    if (c >= a && c < b) { R.done++; dl += r.delay; R.ca += r.ca || 0; R.rc += r.rc || 0; R.rw += r.rw || 0; if (r.sold) R.sold++; R.treated.push(r); } if (c >= b) { R.open++; R.lv[Math.max(1, suiviLevel(suiviDays(r.base, b)))]++; } });
+  R.todo = R.start + R.gen; R.rate = R.todo ? roOf(R.done, R.todo) : null; R.delay = R.done ? dl / R.done / DAY : null; R.transfo = R.done ? roOf(R.sold, R.done) : null; R.again = Object.keys(C).filter(function (k) { return C[k] > 1; }).map(function (k) { return [k, C[k]]; }).sort(function (x, y) { return y[1] - x[1]; }); return R;
+}
+/* suite de périodes, de la plus ancienne à celle choisie */
+var SERIES_N = { jour: 14, semaine: 12, mois: 12, trimestre: 8, annee: 5 };
+function visitSeries(sc, per, ix) { return periodSeries(per, function (a, b) { return visitStats(sc, a, b, ix); }); }
+function periodSeries(per, f) { var L = [], p = per; if (p.kind === 'perso') p = pilotPeriod({ per: 'mois', d: dayKey(per.end - 1) }, per.end - 1); for (var i = 0, n = SERIES_N[p.kind]; i < n; i++) { L.unshift({ per: p, r: f(p.a, p.end || p.b) }); p = periodBefore(p); p.end = p.b; } return L; }
+/* par région, ville, zone, type ou catégorie : de la couverture la plus faible à la plus forte */
+function visitGroups(sc, Q, k) {
+  var of = function (p) { return (k === 'reg' ? regionOf(p.city) : k === 'city' ? p.city : k === 'zone' ? zoneOf(p) : k === 'type' ? p.type : p.classe) || '?'; }, G = {}, get = function (p) { var n = of(p); return G[n] || (G[n] = { name: n, pdvs: 0, visited: 0, visits: 0, first: 0, created: 0, p0: 0, v0: 0 }); }, c = Q.cur, by = {};
+  S.pdvs.forEach(function (p) { by[p.id] = p; }); c.pf.forEach(function (p) { var g = get(p); g.pdvs++; if (c.U[p.id]) g.visited++; if (p.created >= c.a) g.created++; }); Q.prev.pf.forEach(function (p) { var g = get(p); g.p0++; if (Q.prev.U[p.id]) g.v0++; });
+  Object.keys(c.U).forEach(function (id) { if (by[id]) get(by[id]).visits += c.U[id]; }); c.firstIds.forEach(function (id) { if (by[id]) get(by[id]).first++; });
+  return Object.keys(G).map(function (n) { var g = G[n]; g.cover = g.pdvs ? roOf(g.visited, g.pdvs) : null; g.before = g.p0 ? roOf(g.v0, g.p0) : null; return g; }).sort(function (x, y) { return (x.cover == null ? 101 : x.cover) - (y.cover == null ? 101 : y.cover) || y.pdvs - x.pdvs; });
+}
 /* activité d'un périmètre sur [a, b[ ; l'état des PDV (actifs, inactifs) est celui d'aujourd'hui */
 function pilotStats(sc, a, b) {
-  var inP = function (x) { return x >= a && x < b; }, V = S.visits.filter(function (v) { return inP(v.ts) && sc.visit(v); }), D = S.pdvs.filter(sc.pdv), U = {}, r = pilotSales(sc, a, b), sold = V.filter(soldVisit).length; V.forEach(function (v) { U[v.pdv] = (U[v.pdv] || 0) + 1; });
-  var su = {}; V.forEach(function (v) { if (soldVisit(v)) su[v.pdv] = 1; }); var uq = Object.keys(U).length;
+  var inP = function (x) { return x >= a && x < b; }, V = S.visits.filter(function (v) { return inP(v.ts) && sc.visit(v); }), D = S.pdvs.filter(sc.pdv), U = {}, r = pilotSales(sc, a, b), sold = V.filter(soldVisit).length; var key = pdvKeys(); V.forEach(function (v) { var k = key(v.pdv); U[k] = (U[k] || 0) + 1; });
+  var su = {}; V.forEach(function (v) { if (soldVisit(v)) su[key(v.pdv)] = 1; }); var uq = Object.keys(U).length;
   var L = S.sales.filter(function (s) { return inP(s.ts) && s.seller.indexOf('org:') === 0 && sc.sale(s); }), am = 0, rv = 0; L.forEach(function (s) { am += s.amount; rv += s.reversed || 0; });
-  return Object.assign(r, { visits: V.length, visited: uq, V: V, sold: sold, unsold: V.length - sold, pdvSold: Object.keys(su).length, pdvUnsold: uq - Object.keys(su).length, transfo: V.length ? roOf(sold, V.length) : null, freq: uq ? V.length / uq : 0,
+  return Object.assign(r, { b: b, visits: V.length, visited: uq, V: V, sold: sold, unsold: V.length - sold, pdvSold: Object.keys(su).length, pdvUnsold: uq - Object.keys(su).length, transfo: V.length ? roOf(sold, V.length) : null, freq: uq ? V.length / uq : 0,
     pdvs: D, actifs: D.filter(isActive).length, inactifs: D.filter(function (p) { return pdvStatus(p) === 'Inactif'; }).length, crees: D.filter(function (p) { return inP(p.created); }).length, nouveaux: D.filter(function (p) { return inP(p.created) && p.firstSale; }).length, recouv: am ? roOf(rv, am) : null, owed: am - rv });
 }
 /* objectifs du périmètre : lignes de goalReport ; national : objectifs des commerciaux BBL (à défaut, des structures), visites de tous */
@@ -1343,10 +1491,31 @@ var COMM_ROLES = ['manager', 'dg', 'daf', 'gsenior', 'partenaire', 'distributeur
 function pilotComm(sc, a, b) { var In = {}, V = {}, R = { t: 0, n: 0, st: {}, org: {}, ag: {}, by: {} }, sg = sc.kind === 'cdi' ? sc.id : null, add = function (o, k, x) { o[k] = (o[k] || 0) + x; }; sc.orgs.forEach(function (x) { In[x] = 1; }); S.sales.forEach(function (s) { V[s.id] = s; });
   S.comm.forEach(function (c) { var s = V[c.sale]; if (c.ts < a || c.ts >= b || !(sg ? s && s.agent === sg && c.type === 'directe' : In[c.ben])) return; R.t += c.amount; R.n++; add(R.st, c.state, c.amount); add(R.org, c.ben, c.amount); add(R.ag, s && c.type === 'directe' && s.seller === 'org:' + c.ben ? s.agent || '' : '-', c.amount);
     if (s && c.type === 'directe' && !c.regul) s.lines.forEach(function (l) { add(R.by, l.sku, l.units / P(l.sku).upp * (l.price - l.cost)); }); }); return R; }
+/* zone d'un PDV : sa ville, ou sa commune dans le grand Abidjan */
+function zoneOf(p) { if (p.city !== 'Abidjan' && p.city !== 'Bingerville' && p.city !== 'Anyama') return p.city; var k = cityKey(p.city === 'Abidjan' ? p.commune : p.city), c = COMMUNES.find(function (x) { return cityKey(x) === k; }); return 'Abidjan · ' + (c || p.commune || '?'); }
+/* couverture du territoire : PDV visités depuis 30 jours. level : sans (aucun PDV), faible (moins de la moitié visités), bonne.
+   all : ajoute les villes et communes connues où BBL n'a aucun PDV, avec la structure BBL la plus proche */
+function mapCoverage(pdvs, visits, t, all) {
+  var seen = {}, Z = {}, ab = 'Abidjan · '; pdvs = pdvs.filter(function (p) { return !p.dupOf; }); visits.forEach(function (v) { if (!v.open && v.status !== 'contestée' && v.ts >= t - 30 * DAY) seen[v.pdv] = 1; });
+  var get = function (n, city) { return Z[n] || (Z[n] = { name: n, city: city, region: n.indexOf(ab) === 0 ? 'Abidjan' : regionOf(city), ll: n.indexOf(ab) === 0 ? COMMUNE_GPS[n.slice(ab.length)] || null : CITY_GPS[city] || null, pdvs: 0, visited: 0, actifs: 0, ids: [] }); };
+  if (all) { COMMUNES.forEach(function (c) { get(ab + c, 'Abidjan'); }); Object.keys(CITY_GPS).forEach(function (c) { if (REGIONS[c] !== 'Abidjan') get(c, c); }); }
+  pdvs.forEach(function (p) { var z = get(zoneOf(p), p.city); z.pdvs++; z.ids.push(p.id); if (seen[p.id]) z.visited++; if (isActive(p)) z.actifs++; if (!z.ll && p.lat != null && !p.demoPos) z.ll = [p.lat, p.lng]; });
+  var O = S.orgs.filter(function (o) { return o.type !== 'BBL' && CITY_GPS[o.city]; });
+  return Object.keys(Z).map(function (k) { var z = Z[k]; if (!z.ll && z.region === 'Abidjan') z.ll = CITY_GPS.Abidjan; z.rate = z.pdvs ? roOf(z.visited, z.pdvs) : null; z.level = !z.pdvs ? 'sans' : z.rate < 50 ? 'faible' : 'bonne';
+    if (z.level === 'sans' && z.ll) O.forEach(function (o) { var g = CITY_GPS[o.city], km = Math.round(haversine(z.ll[0], z.ll[1], g[0], g[1]) / 1000); if (!z.near || km < z.near.km) z.near = { org: o.id, city: o.city, km: km }; }); return z; })
+    .sort(function (x, y) { var r = { sans: 0, faible: 1, bonne: 2 }; return r[x.level] - r[y.level] || (x.level === 'sans' ? (x.near ? x.near.km : 1e9) - (y.near ? y.near.km : 1e9) : x.rate - y.rate || y.pdvs - x.pdvs); });
+}
+/* développement du réseau : PDV enregistrés, mois par mois, par région puis par ville (doublons confirmés exclus) */
+function networkGrowth(pdvs, n, t) {
+  var M = [], ym = ymOf(t), i; for (i = n - 1; i >= 0; i--) M.push(ymAdd(ym, -i)); var a = ymRange(M[0])[0], R = {}, row = function (nm) { return { name: nm, start: 0, add: M.map(function () { return 0; }), total: 0 }; }, T = row('Total');
+  pdvs.forEach(function (p) { if (p.dupOf) return; var g = regionOf(p.city), r = R[g] || (R[g] = Object.assign(row(g), { C: {} })), c = r.C[p.city] || (r.C[p.city] = row(p.city)), k = p.created < a ? -1 : M.indexOf(ymOf(p.created)); [T, r, c].forEach(function (x) { x.total++; if (k < 0) x.start++; else x.add[k]++; }); });
+  var srt = function (x, y) { return y.total - x.total || x.name.localeCompare(y.name, 'fr'); };
+  return { months: M, total: T, regions: Object.keys(R).map(function (k) { var r = R[k]; r.cities = Object.keys(r.C).map(function (c) { return r.C[c]; }).sort(srt); delete r.C; return r; }).sort(srt) };
+}
 /* couverture terrain : par ville (par commune à Abidjan) ; insuffisante si moins de la moitié des PDV ont été visités dans la période */
 function pilotZones(R) {
-  var Z = {}, vis = {}; R.V.forEach(function (v) { vis[v.pdv] = 1; });
-  R.pdvs.forEach(function (p) { var n = p.city === 'Abidjan' ? 'Abidjan · ' + (p.commune || '?') : p.city, z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
+  var Z = {}, vis = {}, key = pdvKeys(); R.V.forEach(function (v) { vis[key(v.pdv)] = 1; });
+  R.pdvs.forEach(function (p) { if (p.created >= R.b) return; var n = zoneOf(p), z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
   return Object.keys(Z).map(function (k) { var z = Z[k]; z.rate = roOf(z.visited, z.pdvs); z.low = z.rate < 50; return z; }).sort(function (x, y) { return x.rate - y.rate || y.pdvs - x.pdvs; });
 }
 /* acteurs d'un périmètre, par catégorie (groupes d'acteurs distincts) */
@@ -1371,6 +1540,9 @@ function pilotAlerts(a, t) {
     pdvDebts(function (s) { return nat || sc.locs.indexOf(s.seller) >= 0; }).filter(function (d) { return d.open > 0 && t - d.since > S.params.retardDays * DAY; }).slice(0, 20).forEach(function (d) { add(2, 'Créance PDV échue', ((pdv(d.pdv) || {}).name || d.pdv) + ' · ' + fmt(d.open), { pdv: d.pdv }); }); }
   if (r === 'gest' && pfOf(a)) S.recouv.filter(function (x) { return x.status === 'à confirmer' && (x.mine || recouvPf(x) === pfOf(a)); }).forEach(function (x) { add(1, 'Recouvrement à confirmer', (x.names ? x.names.pdv : (pdv(x.pdv) || {}).name) + ' · ' + fmt(x.amount) + ' · ' + (x.names ? x.names.by : actorKeyName(x.by)), { go: 'gst:fin' }); });
   if (r === 'commercial') S.alerts.filter(function (x) { return x.status !== 'résolue' && pdv(x.target) && pdv(x.target).com === a.ref; }).forEach(function (x) { add(x.prio === 'P1' ? 1 : 2, x.kind + ' chez un PDV', pdv(x.target).name + ' · ' + P(x.sku).short, { pdv: x.target }, { alertId: x.id }); });
+  // PDV livrés et plus visités : un par un sur le terrain, regroupés par niveau pour la direction et les gestionnaires
+  var SL = suiviActive(sc, t), SR = { 3: 1, 2: 2, 1: 3 }; if (nat || r === 'gest') [3, 2, 1].forEach(function (lv) { var Z = SL.filter(function (x) { return x.lv === lv; }); if (Z.length) add(SR[lv], 'PDV sans visite · J+' + suiviTh()[lv - 1], Z.length + ' PDV livré(s) puis plus visité(s) : ' + Z.slice(0, 3).map(function (x) { return x.r.name; }).join(', ') + (Z.length > 3 ? '…' : ''), { tab: 'sui', slv: String(lv) }); });
+  else SL.slice(0, 10).forEach(function (x) { add(SR[x.lv], 'PDV sans visite depuis ' + x.d + ' jours', x.r.name + (x.p ? ' · ' + x.p.commune : ''), { pdv: x.r.pdv }); });
   if (r === 'manager' || r === 'dg') dupPairs().filter(function (d) { return !d.dec; }).forEach(function (d) { add(2, 'Doublon de PDV possible', d.n.name + ' (' + d.n.code + ') et ' + d.o.name + ' (' + d.o.code + ') · ' + d.why.join(', '), { dup: d.n.id + '|' + d.o.id }); });
   if (nat) { var skip = ['Rupture critique', 'Retard de versement', 'Livraison en attente de réception'], keep = r === 'daf' ? /versement|recouvrement|crédit|contrat|commission|échu/i : /./; computeAlerts().forEach(function (x) { var s = x.alertId && S.alerts.find(function (z) { return z.id === x.alertId; }); if (s && K && K.rupt.some(function (z) { return z.loc === s.target && z.sku === s.sku; })) return; // déjà signalée
     if (keep.test(x.kind) && (x.alertId || skip.indexOf(x.kind) < 0)) add(+x.prio.slice(1), x.kind, x.who, { go: x.go || null }, { alertId: x.alertId }); }); }
@@ -1407,9 +1579,9 @@ var setOf = function (arr) { var o = {}; arr.forEach(function (x) { o[x] = 1; })
 function ruleSrc(rule, arr) { var rows = (arr || []).filter(rule.f); if (rule.tail && rows.length > rule.tail) rows = rows.slice(rows.length - rule.tail); return rows; }
 function ruleRows(rule, arr) { var rows = ruleSrc(rule, arr); return rule.m ? rows.map(rule.m) : rows; }
 /* données transmises aux profils qui n'ont pas à connaître les commissions : ni prix de cession, ni coût, ni valeur qui permettrait de les recalculer */
-var pubProducts = function (st) { return st.products.map(function (p) { return Object.assign({}, p, { cess: 0 }); }); };
-var pubConvs = function (c) { return (c.convs || []).map(function (x) { return { from: x.from, sku: x.sku, price: x.price }; }); };
-var pubContract = function (c) { return { id: c.id, org: c.org, start: c.start, end: c.end, credit: c.credit, delay: c.delay, period: c.period, returns: c.returns, status: c.status, convs: pubConvs(c) }; };
+var pubProducts = function (st) { return st.products.map(function (p) { p = Object.assign({}, p, { cess: 0 }); delete p.hist; return p; }); };
+var pubConvs = function (c) { return (c.convs || []).filter(function (x) { return !x.cancel; }).map(function (x) { return { from: x.from, sku: x.sku, price: x.price }; }); };
+var pubContract = function (c) { return { id: c.id, org: c.org, start: c.start, end: c.end, credit: c.credit, delay: c.delay, period: c.period, returns: c.returns, status: c.status, pvs: c.pvs, convs: pubConvs(c) }; };
 var pubSale = function (s) { var r = Object.assign({}, s, { lines: s.lines.map(function (l) { l = Object.assign({}, l); delete l.cost; return l; }) }); delete r.cost; return r; };
 var pubMove = function (m) { if (!m.price) return m; m = Object.assign({}, m); delete m.price; return m; };
 var pubLoss = function (l) { return Object.assign({}, l, { value: 0 }); };
@@ -1441,7 +1613,7 @@ function viewParts(st, a, light) {
       R.colls.notifs = toIs('rcom'); R.colls.audit = NONE; return done(); }
     v = blankState(st.demo); v.v = st.v; v.params = st.params; v.created = st.created;
     var full = a.role === 'distributeur' || a.role === 'partenaire'; // seule la structure voit ses prix de cession, le coût de ses ventes et ses commissions
-    v.products = full ? st.products.map(function (p) { return Object.assign({}, p, { cess: cessPrice(a.ref, p.sku) }); }) : pubProducts(st);
+    v.products = full ? st.products.map(function (p) { return Object.assign({}, p, { cess: cessPrice(a.ref, p.sku), hist: undefined }); }) : pubProducts(st);
     var locs = [], orgIds = [], pdvIds = [], userIds = ['mgr1'];
     if (a.role === 'commercial') { var mine = st.orgs.filter(function (o) { return o.com === a.ref; }).map(function (o) { return o.id; }); orgIds = mine; locs = ['com:' + a.ref].concat(mine.map(function (x) { return 'org:' + x; }));
       pdvIds = st.pdvs.filter(function (p) { return p.com === a.ref || mine.indexOf(p.org) >= 0; }).map(function (p) { return p.id; }); userIds.push(a.ref); }
@@ -1459,7 +1631,7 @@ function viewParts(st, a, light) {
     v.orgs = st.orgs.filter(function (o) { return o.id === 'dir' || O(o.id); });
     v.users = st.users.filter(function (u) { return U(u.id); });
     R.colls.pdvs = { f: function (p) { return PV(p.id); } }; // fiche PDV mise à jour à chaque vente : ligne par ligne
-    v.contracts = st.contracts.filter(function (c) { return O(c.org); }); if (!full) v.contracts = v.contracts.map(a.role === 'commercial' ? pubContract : function (c) { return { id: c.id, org: c.org, start: c.start, end: c.end, convs: pubConvs(c) }; });
+    v.contracts = st.contracts.filter(function (c) { return O(c.org); }); if (!full) v.contracts = v.contracts.map(a.role === 'commercial' ? pubContract : function (c) { return { id: c.id, org: c.org, start: c.start, end: c.end, pvs: c.pvs, convs: pubConvs(c) }; });
     v.attachHist = []; v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
     locs.forEach(function (l) { if (st.stock[l]) v.stock[l] = st.stock[l]; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { if (st[k] && st[k][l]) v[k][l] = st[k][l]; }); });
     R.colls.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); }, m: function (m) {
@@ -1494,6 +1666,8 @@ function viewParts(st, a, light) {
     v.vis.dotations.forEach(function (d) { [d.from, d.to].forEach(function (l) { if (l.indexOf('com:') === 0 || l.indexOf('cdi:') === 0) { var uu = user(l.slice(4)); if (uu && !v.users.some(function (z) { return z.id === uu.id; })) v.users.push({ id: uu.id, name: uu.name, role: uu.role, org: uu.org, city: uu.city }); }
       if (l.indexOf('org:') === 0 && !v.orgs.some(function (o) { return o.id === l.slice(4); })) { var oo = org(l.slice(4)); if (oo) v.orgs.push({ id: oo.id, type: oo.type, name: oo.name, city: oo.city, com: oo.com, partner: oo.partner }); } }); });
     R.colls.defects = { f: function (d) { return L(d.loc); } };
+    // suivi des PDV : son portefeuille et ses propres alertes passées ; commercial de structure : les siennes seulement
+    R.colls.suivi = a.role === 'pdv' ? NONE : a.role === 'cdi' ? { f: function (x) { return x.cdi === a.ref || x.by === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return PV(x.pdv) || x.com === a.ref; } } : { f: function (x) { return x.org === a.ref; } };
     R.colls.losses = { f: function (l) { return L(l.loc); }, m: full ? undefined : pubLoss }; if (!full) R.colls.defects.m = pubDefect;
     R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
     R.colls.notifs = { f: function (n) { return NK(n.to); } };
@@ -1514,7 +1688,7 @@ function viewParts(st, a, light) {
    V7.0 — CAHIER DES CHARGES DU 26/11/2026 : sections 19 (rapports), 20 (horaires), 21 (visibilité)
    Toutes les règles ci-dessous sont exécutées par le serveur ; le navigateur n'envoie que des intentions.
    ===================================================================================================== */
-var SCHEMA = 77; // sous-version des données (migration additive, sans perte) — 71 : visibilité/horaires ; 72 : portefeuilles des gestionnaires ; 73 : « Directrice Communication », zones de travail, empreintes photo des PDV ; 74 : stock des gestionnaires ; 75 : recouvrement auprès des PDV ; 76 : partenaires sans distributeurs, prix conventionnels par structure ; 77 : recouvrements confirmés par la gestionnaire
+var SCHEMA = 78; // sous-version des données (migration additive, sans perte) — 71 : visibilité/horaires ; 72 : portefeuilles des gestionnaires ; 73 : « Directrice Communication », zones de travail, empreintes photo des PDV ; 74 : stock des gestionnaires ; 75 : recouvrement auprès des PDV ; 76 : partenaires sans distributeurs, prix conventionnels par structure ; 77 : recouvrements confirmés par la gestionnaire
 var VIS_PHOTO_MSG = "Veuillez prendre une photo du support de visibilité déployé avant de passer à l'étape suivante.";
 var VIS_STATES = ['bon', 'moyen', 'dégradé'];
 var VF = ['recv', 'avail', 'res', 'out', 'dep', 'lost', 'dmg'];
@@ -1542,6 +1716,13 @@ function upgrade71(st) {
   // schéma 77 : noms gardés sur les recouvrements (la gestionnaire qui confirme ne voit pas toujours la fiche du PDV)
   var nm = function (L, id) { return ((L || []).find(function (z) { return z.id === id; }) || {}).name || id; }, nk = function (k) { k = String(k); return k.indexOf('org:') === 0 ? nm(st.orgs, k.slice(4)) : nm(st.users, k.replace('com:', '')); };
   st.recouv.forEach(function (r) { if (!r.names) r.names = { pdv: nm(st.pdvs, r.pdv), by: nk(r.by), seller: nk(r.seller) }; });
+  // schéma 78 : prix de vente d'origine figés dans chaque contrat ; modifier le prix de base ne change plus aucun catalogue
+  (st.contracts || []).forEach(function (c) { var o = c.pvs || {}, q = c.prices || {}; (st.products || []).forEach(function (p) { if (o[p.sku] == null) o[p.sku] = p.pv; if (q[p.sku] == null) q[p.sku] = p.cess; }); c.pvs = o; c.prices = q; });
+  // suivi des PDV après livraison : les alertes commencent à cette mise à niveau, avec le vrai nombre de jours sans visite
+  st.suivi = st.suivi || []; st.params = st.params || {}; if (!st.params.suivi) { st.params.suivi = SUIVI_DEF.slice(); st.params.suiviAt = now(); }
+  var le = {}; (st.visits || []).forEach(function (v) { if (geoVisit(v) && v.ts > (le[v.pdv] || 0)) le[v.pdv] = v.ts; }); (st.pdvs || []).forEach(function (p) { if (!p.lastEff && le[p.id]) p.lastEff = le[p.id]; });
+  // date de la première visite de chaque PDV, reprise de l'historique des visites
+  var fv = {}; (st.visits || []).forEach(function (v) { if (!v.open && v.status !== 'contestée' && v.ts && (!fv[v.pdv] || v.ts < fv[v.pdv])) fv[v.pdv] = v.ts; }); (st.pdvs || []).forEach(function (p) { if (!p.firstVisit && fv[p.id]) p.firstVisit = fv[p.id]; });
   if (from >= 71) { st.schema = SCHEMA; st.upgradedAt = now(); return st; }
   st.vis = st.vis || visBlank(); var b = visBlank(); Object.keys(b).forEach(function (k) { if (st.vis[k] === undefined) st.vis[k] = b[k]; });
   st.opLog = st.opLog || [];
@@ -1618,7 +1799,7 @@ function dupPairs(only) {
   var B = {}, put = function (k, p) { (B[k] || (B[k] = [])).push(p); }, keys = function (p, around) { var t = normTel(p.phone), g = normName(p.gerant), n = normName(p.name).replace(/ /g, ''), L = []; if (t) L.push('t' + t); if (g) L.push('g' + g); if (n) L.push('n' + n); (p.phash || []).forEach(function (h) { L.push('h' + h); });
     if (p.lat != null && !p.demoPos) { var a = Math.floor(p.lat * 1000), b = Math.floor(p.lng * 1000); (around ? [-1, 0, 1] : [0]).forEach(function (i) { (around ? [-1, 0, 1] : [0]).forEach(function (j) { L.push('c' + (a + i) + '/' + (b + j)); }); }); } return L; };
   S.pdvs.forEach(function (p) { keys(p).forEach(function (k) { put(k, p); }); }); var seen = {}, out = [];
-  (only ? [only] : S.pdvs).forEach(function (x) { keys(x, true).forEach(function (k) { (B[k] || []).forEach(function (y) { if (x === y) return; var o = dupFirst(x, y), n = o === x ? y : x, id = n.id + '|' + o.id; if (seen[id]) return; seen[id] = 1;
+  (only ? [only] : S.pdvs).forEach(function (x) { keys(x, true).forEach(function (k) { (B[k] || []).forEach(function (y) { if (x.id === y.id) return; var o = dupFirst(x, y), n = o === x ? y : x, id = n.id + '|' + o.id; if (seen[id]) return; seen[id] = 1;
     var r = pdvPair(n, o), d = (n.dups || []).find(function (z) { return z.of === o.id; }); if (r || d) out.push({ n: n, o: o, score: r ? r.score : 0, d: r ? r.d : null, level: r ? r.level : null, why: r ? r.why : d.why, dec: d ? d.dec : null, info: d || null }); }); }); });
   S.pdvs.forEach(function (n) { (only ? [] : n.dups || []).forEach(function (d) { var o = pdv(d.of); if (o && !seen[n.id + '|' + o.id]) out.push({ n: n, o: o, score: 0, d: null, level: null, why: d.why, dec: d.dec, info: d }); }); }); // décidé, puis fiche modifiée
   return out.sort(function (a, b) { return b.score - a.score || b.n.created - a.n.created; });
@@ -2135,7 +2316,7 @@ function gestParts(st, a, R, done, setV) {
   var RV = function (x) { return !!pf && recouvPf(x, st) === pf; }; R.colls.recouv = { f: function (x) { return L(x.seller) || PV(x.pdv) || RV(x); }, m: function (x) { return RV(x) ? Object.assign({}, x, { mine: true }) : x; } };
   R.colls.supplies = NONE; R.colls.avoirs = { f: function (x) { return O(x.org); } }; R.colls.orders = { f: function (x) { return x.seller ? L(x.seller) : O(x.org); } };
   R.colls.cancelled = { f: function (c) { return c.sale && (L(c.sale.seller) || PV(c.sale.buyer)); }, m: function (c) { return Object.assign({}, c, { sale: pubSale(c.sale) }); } };
-  R.colls.visits = { f: function (x) { return PV(x.pdv) || K(x.by); } };
+  R.colls.visits = { f: function (x) { return PV(x.pdv) || K(x.by); } }; R.colls.suivi = { f: function (x) { return O(x.org); } };
   R.colls.defects = { f: function (d) { return L(d.loc); }, m: pubDefect }; R.colls.losses = { f: function (l) { return L(l.loc); }, m: pubLoss };
   R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } }; R.colls.notifs = { f: function (n) { return n.to === a.ref; } };
   v.targets = {}; oids.forEach(function (k) { if (st.targets[k]) v.targets[k] = st.targets[k]; });
@@ -2196,7 +2377,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, visitIndex: visitIndex, visitStats: visitStats, visitReport: visitReport, visitSeries: visitSeries, visitGroups: visitGroups, suiviSweep: suiviSweep, suiviActive: suiviActive, suiviStats: suiviStats, suiviLevel: suiviLevel, suiviTh: suiviTh, geoVisit: geoVisit, periodSeries: periodSeries, marginOf: marginOf, priceCatalog: priceCatalog, priceNext: priceNext, priceLog: priceLog, basePrice: basePrice, gpsIssue: gpsIssue, zoneOf: zoneOf, mapCoverage: mapCoverage, networkGrowth: networkGrowth, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, recouvPf: recouvPf, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée

@@ -860,8 +860,12 @@ async function main() {
   }
   setInterval(() => { settled().then(() => { E.bindState(STATE); if ((STATE.vis && STATE.vis.dotations || []).some(d => d.status === 'en attente' && Date.now() - d.ts >= 7 * 864e5 && !d.alert7)) return systemExec('visReminders', {}); }).catch(e => log('Rappels dotations :', e.message)); }, 15 * 60e3).unref();
 
+  // suivi des PDV après livraison : niveaux d'alerte à jour toutes les 5 minutes, et dès le réveil du serveur
+  const suivi = () => settled().then(() => { E.bindState(STATE); if (E.suiviSweep(Date.now(), null, true)) return systemExec('suiviSweep', {}); }).catch(e => log('Suivi des PDV :', e.message));
+  setInterval(suivi, 5 * 60e3).unref();
+
   server.listen(PORT, HOST, () => {
-    startupBackup();
+    startupBackup(); suivi();
     log(`BBL Energy — serveur démarré sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} · base ${safeDb(DATABASE_URL)}${process.env.DB_SCHEMA ? ' (schéma ' + process.env.DB_SCHEMA + ')' : ''}${CFG.envFile ? ' · configuration ' + path.basename(CFG.envFile) : ''} · version des données ${VERSION}${STATE.demo ? ' · DONNÉES DE DÉMONSTRATION' : ''} · environnement ${APP_ENV.toUpperCase()}`);
   });
   let stopping = false;
