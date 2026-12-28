@@ -91,6 +91,7 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [2, () => { H.run('targetsSet', { id: pick(['d1', 'com1', 'p1']), volume: 100 + Math.floor(rnd() * 500) }, MGR); }],
     [5, () => { const com = pick(['com1', 'com2']); const p = pick(S().pdvs.filter(x => x.com === com)); if (!p) return; const t0 = Date.now() - Math.floor(rnd() * 3e6), vid = 'VIS-R' + String(++vn).padStart(7, '0');
       H.run('visitStart', { vid, pdv: p.id, startTs: t0 }, { role: 'commercial', ref: com });
+      if (rnd() < .7) H.run('visitGps', { vid, gps: { lat: 5.3 + rnd() / 50, lng: -4 - rnd() / 50, acc: 5 + Math.floor(rnd() * 60) } }, { role: 'commercial', ref: com });
       if (rnd() < .8) H.run('visitFinish', { vid, pdv: p.id, photo: true, result: 'Stock suffisant', startTs: t0, endTs: t0 + 9e5, vis: { has: 'non', deployed: 'non' }, opId: 'OP-' + vid }, { role: 'commercial', ref: com }); }],
     [2, () => { H.run('cdiCreate', { name: 'Agent ' + (++vn) }, { role: 'distributeur', ref: pick(['d1', 'd2']) }); }],
     [2, () => { const ids = S().moves.filter(x => x.status === 'en attente' && x.from === 'dir').slice(0, 4).map(x => x.id); if (ids.length) H.run('mvBatch', { ids }, MGR); }],

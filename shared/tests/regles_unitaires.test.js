@@ -145,7 +145,25 @@ test('position de référence d’un PDV : fixée à la première visite précis
   run('visitFinish', { pdv: p.id, vid: vid(), result: 'Visite', photo: true, gps: { lat: 5.32, lng: -4.03, acc: 40 } }, COM);
   assert.equal(p.lat, 5.32); assert.equal(p.lng, -4.03);
   run('visitFinish', { pdv: p.id, vid: vid(), result: 'Visite', photo: true, gps: { lat: 5.40, lng: -4.10, acc: 5 } }, COM);
-  assert.equal(p.lat, 5.32, 'une fois fixée, la référence ne bouge plus');
+  assert.equal(p.lat, 5.32, 'un relevé fait ailleurs ne déplace jamais la référence');
+  const v = gps => { const id = vid(); run('visitFinish', { pdv: p.id, vid: id, result: 'Visite', photo: true, gps }, COM); return S.visits.find(z => z.id === id); };
+  v({ lat: 5.3201, lng: -4.0301, acc: 35 }); assert.equal(p.lat, 5.32, 'à peine mieux : inchangée');
+  assert.equal(v({ lat: 5.3201, lng: -4.0301, acc: 6 }).setRef, true); assert.deepEqual([p.lat, p.lng, p.gpsAcc], [5.3201, -4.0301, 6], 'plus précis, même endroit : améliorée');
+  v({ lat: 5.32012, lng: -4.03012, acc: 3 }); assert.equal(p.lat, 5.3201, 'déjà précise à 10 m : ne bouge plus');
+});
+test('position transmise pendant la visite, avant la fin ; relevé invalide refusé sans perdre la visite', () => {
+  const S = fresh(); const p = myPdv(S); p.lat = null; p.lng = null; const id = vid(); run('visitStart', { pdv: p.id, vid: id }, COM);
+  run('visitGps', { vid: id, gps: { lat: 5.3312345678, lng: -4.02, acc: 12.4, at: Date.now(), x: 'y' } }, COM); const v = S.visits.find(z => z.id === id);
+  assert.equal(v.open, true); assert.deepEqual([v.gps.lat, v.gps.acc, v.gps.x], [5.331235, 12, undefined]); assert.equal(p.lat, 5.331235, 'le PDV est placé tout de suite');
+  rejects(() => run('visitGps', { vid: id, gps: { lat: 48.8, lng: 2.3, acc: 5 } }, COM), /invalide/); rejects(() => run('visitGps', { vid: id, gps: { lat: 5.3, lng: -4, acc: 5 } }, { role: 'commercial', ref: 'com2' }), /introuvable/);
+  run('visitFinish', { pdv: p.id, vid: id, result: 'Visite', photo: true, gps: { lat: 48.8, lng: 2.3, acc: 5 } }, COM); assert.equal(S.visits.find(z => z.id === id).open, false); assert.ok(S.visits.find(z => z.id === id).flags.includes('GPS indisponible'));
+  rejects(() => run('visitGps', { vid: id, gps: { lat: 5.3, lng: -4, acc: 5 } }, COM), /déjà terminée/);
+});
+test('correction sur place : précise, par le commercial du PDV ; DCM prévenu, ancienne position au journal', () => {
+  const S = fresh(); const p = myPdv(S); Object.assign(p, { lat: 5.31, lng: -4.02, gpsAcc: 8, demoPos: false }); const g = { lat: 5.32, lng: -4.02, acc: 7 };
+  rejects(() => run('pdvGps', { id: p.id, gps: Object.assign({}, g, { acc: 90 }) }, COM), /trop imprécise/); rejects(() => run('pdvGps', { id: p.id, gps: g }, { role: 'commercial', ref: 'com2' }), /portefeuille/);
+  rejects(() => run('pdvGps', { id: p.id, gps: g }, { role: 'manager', ref: 'mgr1' }), /non autorisée/);
+  run('pdvGps', { id: p.id, gps: g }, COM); assert.equal(p.lat, 5.32); assert.ok(S.notifs.some(n => n.to === 'mgr' && /Position/.test(n.title))); assert.match(S.audit[0].what, /ancienne 5\.31/);
 });
 
 test('visite d’un PDV hors portefeuille refusée', () => {

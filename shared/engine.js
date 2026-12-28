@@ -404,6 +404,28 @@ function cancelSale(s, why) {
   audit('Vente ' + s.id + ' annulée (' + fmt(s.amount) + ') : ' + why + (freed ? ' · ' + fmt(freed) + ' de versements libérés' : ''));
   if (s.seller.indexOf('org:') === 0) { notify(s.seller, 'Vente annulée', s.id + ' · ' + why); applyCredits(s.seller.slice(4)); }
 }
+/* ============ Positions GPS relevées sur le terrain ============
+   Relevé : { lat, lng (6 décimales, environ 10 cm), acc (précision annoncée par le téléphone, en mètres), at (heure du relevé) }.
+   Position de référence d'un PDV : relevé à 50 m près ou mieux ; remplacée automatiquement par un relevé nettement plus précis fait au même
+   endroit (les deux zones d'incertitude se touchent). Un relevé fait ailleurs ne la déplace jamais : visite « à vérifier ». */
+var GPS_REF_ACC = 50, inCI = function (lat, lng) { return lat > 3 && lat < 12 && lng > -10 && lng < -1.5; };
+function cleanGps(g) {
+  if (!g || typeof g !== 'object') return null; if (g.err) return { err: str(g.err, 80) };
+  var n = function (v) { return v == null || v === '' || !isFinite(+v) ? null : +v; }, r6 = function (v) { return Math.round(v * 1e6) / 1e6; }, lat = n(g.lat), lng = n(g.lng), acc = n(g.acc), at = n(g.at), d = n(g.dist), o = {};
+  if (lat != null && lng != null) { if (!inCI(lat, lng)) return { err: 'position hors Côte d’Ivoire' }; o.lat = r6(lat); o.lng = r6(lng); }
+  if (acc != null && acc >= 0) o.acc = Math.max(1, Math.round(acc)); if (at != null && !realTs(at).flag) o.at = at; if (d != null && o.lat == null) o.dist = Math.round(d); if (g.demo) o.demo = true;
+  return o.lat == null && o.acc == null && o.dist == null ? null : o;
+}
+function setPdvGps(x, g) { x.lat = g.lat; x.lng = g.lng; x.gpsAcc = g.acc; x.gpsTs = g.at || now(); x.demoPos = false; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; }
+function refinePdvGps(x, g) {
+  if (!g || g.lat == null || g.acc == null || g.acc > GPS_REF_ACC) return false;
+  if (x.lat != null && !x.demoPos) { var cur = x.gpsAcc || GPS_REF_ACC; if (cur <= 10 || g.acc > cur * 0.7 || haversine(x.lat, x.lng, g.lat, g.lng) > cur + g.acc) return false; }
+  setPdvGps(x, g); return true;
+}
+/* distance entre le relevé et le PDV ; tolérance élargie si la position du PDV est elle-même imprécise */
+function gpsDist(x, g) { if (g && x.lat != null && g.lat != null) g.dist = Math.round(haversine(x.lat, x.lng, g.lat, g.lng)); }
+var gpsLimit = function (x) { return (S.params.gpsMaxDist || 100) + ((x.gpsAcc || 0) > GPS_REF_ACC ? x.gpsAcc : 0); };
+
 /* ============ Recouvrement auprès des PDV ============
    Sur chaque vente : paid = montant reçu du PDV et acquis ; wait = déjà encaissé, à confirmer par la gestionnaire qui reçoit les fonds ; reste dû = amount − paid.
    Sans rapport avec « reversed » (ce que la structure reverse à BBL). Les ventes antérieures au schéma 75 n'ont pas de champ paid : le paiement
@@ -991,11 +1013,11 @@ var CMD = {
     if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');
     if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : ' Faites la visite sur ce PDV.'));
     var city = cityName(p.city) || 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
-    var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(lat > 3 && lat < 12 && lng > -10 && lng < -1.5, 'Coordonnées GPS hors Côte d’Ivoire.');
+    var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(inCI(lat, lng), 'Coordonnées GPS hors Côte d’Ivoire.');
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
     var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
     var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
-      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: p.acc != null ? intOf(p.acc) : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
+      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: lat != null && p.acc != null ? Math.max(1, Math.round(+p.acc) || 1) : null, gpsTs: lat != null ? now() : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
     S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
     var sus = dupPairs(x)[0]; if (sus) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + sus.o.name + ' (' + sus.o.code + ') · ' + sus.why.join(', '));
     if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
@@ -1015,19 +1037,19 @@ var CMD = {
     if (open) { must(open.open && open.by === key && open.pdv === x.id, 'Cette visite est déjà terminée ou ne vous appartient pas.'); }
     var st = realTs(p.startTs != null ? p.startTs : p.ts), en = realTs(p.endTs != null ? p.endTs : now());
     var ts = open ? open.startTs : st.ts; var endTs = Math.max(ts, en.ts);
-    var gps = p.gps || null, flags = open ? (open.flags || []).slice() : (st.flag ? [st.flag] : []); if (en.flag && p.endTs != null) flags.push(en.flag);
+    var gps = cleanGps(p.gps), flags = open ? (open.flags || []).slice() : (st.flag ? [st.flag] : []); if (en.flag && p.endTs != null) flags.push(en.flag);
     if (!gps || gps.err) flags.push('GPS indisponible');
-    else if (x.lat != null && gps.lat != null) { gps.dist = Math.round(haversine(x.lat, x.lng, gps.lat, gps.lng)); }
-    if (gps && gps.dist != null && gps.dist > (S.params.gpsMaxDist || 100)) flags.push('position éloignée');
+    else gpsDist(x, gps);
+    if (gps && gps.dist != null && gps.dist > gpsLimit(x)) flags.push('position éloignée');
     if (gps && gps.acc != null && gps.acc > 150) flags.push('précision GPS faible');
     S.photoHashes = S.photoHashes || []; var h = p.photoHash || ''; if (h && S.photoHashes.indexOf(h) >= 0) flags.push('photo réutilisée'); if (h) { S.photoHashes.push(h); if (S.photoHashes.length > 5000) S.photoHashes.splice(0, 1000); }
     var lines = (p.lines || []).map(function (l) { return { sku: l.sku, units: intOf(l.packs) * P(l.sku).upp, price: l.price }; }).filter(function (l) { return l.units > 0; }), seller = a.role === 'commercial' && p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org; lines.forEach(function (l) { l.price = salePrice(l, seller, ts); });
     var recent = S.visits.find(function (v) { return v !== open && v.pdv === x.id && v.by === key && ts - v.ts < 2 * HOUR && ts >= v.ts; }); if (recent && !lines.length) flags.push('revisite rapprochée');
     var vid = open ? open.id : (p.vid && /^VIS-[A-Z0-9-]{4,40}$/.test(p.vid) ? p.vid : ref('VIS')); must(open || !S.visits.some(function (z) { return z.id === vid; }), 'Visite déjà enregistrée.');
     var v = open || { id: vid }; Object.assign(v, { pdv: x.id, by: key, ts: ts, startTs: ts, endTs: endTs, open: false, gps: gps || v.gps || null, photo: true, photoId: p.photoId || null, result: str(p.result, 60), status: flags.length ? 'à vérifier' : 'valide', flags: flags, avail: p.avail || {}, comment: str(p.comment, 300), offline: !!p.offline || !!v.offline });
-    // position de référence du PDV : enregistrée à la première visite géolocalisée fiable
+    // position de référence du PDV : première visite précise, puis relevés plus précis au même endroit
     if (/^[0-9a-f]{16}$/.test(p.phash || '')) { x.phash = (x.phash || []).filter(function (z) { return z !== p.phash; }).concat([p.phash]).slice(-4); } // empreintes visuelles récentes (détection des doublons)
-    if (x.lat == null && gps && gps.lat != null && gps.acc != null && gps.acc <= 50) { x.lat = gps.lat; x.lng = gps.lng; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; x.demoPos = false; v.setRef = true; }
+    if (refinePdvGps(x, gps)) v.setRef = true;
     var msg = 'Visite enregistrée (' + hhmm(minOfDay(ts)) + ' → ' + hhmm(minOfDay(endTs)) + ')';
     if (lines.length) {
       var direct = a.role !== 'commercial' || p.mode === 'direct'; // le commercial BBL peut aussi prendre une commande que la structure livrera
@@ -1576,7 +1598,7 @@ function pdvMatch(q, list) {
     if (tel && normTel(p.phone) === tel) { score += 80; why.push('même téléphone'); }
     if (ger && normName(p.gerant) === ger) { score += 25; why.push('même gérant'); }
     var near = 0;
-    if (lat != null && p.lat != null && !p.demoPos) { d = Math.round(haversine(lat, lng, p.lat, p.lng)); if (d <= 30) { near = 35; why.push('à ' + d + ' m'); } else if (d <= 80) { near = 20; why.push('à ' + d + ' m'); } else if (d <= 150) { near = 8; why.push('à ' + d + ' m'); } }
+    if (lat != null && p.lat != null && !p.demoPos && (p.gpsAcc || 0) <= 100) { d = Math.round(haversine(lat, lng, p.lat, p.lng)); if (d <= 30) { near = 35; why.push('à ' + d + ' m'); } else if (d <= 80) { near = 20; why.push('à ' + d + ' m'); } else if (d <= 150) { near = 8; why.push('à ' + d + ' m'); } }
     if (hasName) { var s = nameSim(q.name, p.name); var ta = typeWord(q.name), tb = typeWord(p.name); if (s >= 0.85 && ta && tb && ta !== tb) s = 0.6; // « Bar Le Palmier » ≠ « Maquis Le Palmier »
       var far = (d != null ? d > 2000 : q.zone && q.zone !== p.city + '|' + p.commune) ? 0.5 : 1; // même enseigne à plus de 2 km, ou dans un autre quartier sans GPS : indice plus faible
       if (s >= 0.85) { score += 45 * far; why.push(s === 1 ? 'même nom' : 'nom presque identique'); } else if (s >= 0.6) { score += 20 * far; why.push('nom proche'); } }
@@ -1832,8 +1854,16 @@ Object.assign(CMD, {
   visitStart: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var x = pdv(p.pdv); must(pdvAllowed(a, x), 'PDV hors de votre portefeuille.');
     var vid = String(p.vid || ''); must(/^VIS-[A-Z0-9-]{4,40}$/.test(vid), 'Identifiant de visite invalide.');
     var ex = S.visits.find(function (v) { return v.id === vid; }); if (ex) return { id: vid, msg: 'Visite déjà démarrée', dup: true };
-    var ts = realTs(p.startTs); var v = { id: vid, pdv: x.id, by: actorKey(a), ts: ts.ts, startTs: ts.ts, endTs: null, open: true, status: 'en cours', flags: ts.flag ? [ts.flag] : [], gps: p.gps || null, offline: !!p.offline, result: 'Visite non terminée', avail: {} };
-    S.visits.push(v); x.lastVisit = Math.max(x.lastVisit || 0, ts.ts); return { id: vid, msg: 'Visite démarrée à ' + hhmm(minOfDay(ts.ts)) }; }
+    var ts = realTs(p.startTs); var v = { id: vid, pdv: x.id, by: actorKey(a), ts: ts.ts, startTs: ts.ts, endTs: null, open: true, status: 'en cours', flags: ts.flag ? [ts.flag] : [], gps: cleanGps(p.gps), offline: !!p.offline, result: 'Visite non terminée', avail: {} };
+    S.visits.push(v); x.lastVisit = Math.max(x.lastVisit || 0, ts.ts); return { id: vid, msg: 'Visite démarrée à ' + hhmm(minOfDay(ts.ts)) }; },
+  /* position relevée pendant la visite : transmise aux cartes tout de suite, sans attendre la fin de la visite */
+  visitGps: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var v = S.visits.find(function (z) { return z.id === p.vid; }); must(v && v.open && v.by === actorKey(a), 'Visite introuvable ou déjà terminée.');
+    var x = pdv(v.pdv), g = cleanGps(p.gps); must(x && g && g.lat != null, 'Position GPS invalide.'); gpsDist(x, g); v.gps = g; if (refinePdvGps(x, g)) v.setRef = true; return { quiet: true }; },
+  /* correction sur place : le PDV a déménagé ou sa position est fausse. Le DCM est prévenu, l'ancienne position reste au journal */
+  pdvGps: function (p, a) { needRole(a, ['commercial']); var x = pdv(p.id), g = cleanGps(p.gps); must(x && pdvAllowed(a, x), 'PDV hors de votre portefeuille.'); must(g && g.lat != null, 'Position GPS indisponible.');
+    must(g.acc != null && g.acc <= GPS_REF_ACC, 'Position trop imprécise (' + (g.acc == null ? 'précision inconnue' : '±' + g.acc + ' m') + ') : placez-vous dehors, devant le PDV, puis réessayez.');
+    var d = x.lat != null && !x.demoPos ? Math.round(haversine(x.lat, x.lng, g.lat, g.lng)) : null, t = x.name + ' (' + x.code + ')' + (d == null ? ' : première position' : ' : déplacé de ' + d + ' m') + ' · ±' + g.acc + ' m';
+    audit('Position GPS du PDV ' + t + (d == null ? '' : ' · ancienne ' + x.lat + ', ' + x.lng)); setPdvGps(x, g); if (d != null && d > 50) notify('mgr', 'Position d’un PDV corrigée', t + ' · par ' + user(a.ref).name); return { msg: 'Position enregistrée (±' + g.acc + ' m)' }; }
 });
 /* horodatage réel transmis par le téléphone : conservé s'il est plausible (≤ 30 jours, pas dans le futur) */
 function realTs(v) { var t = +v; if (t && t <= now() + 5 * 60000 && t >= now() - 30 * DAY) return { ts: t }; return { ts: now(), flag: v ? 'horodatage incohérent (heure du serveur utilisée)' : null }; }

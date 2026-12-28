@@ -37,6 +37,11 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 (`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : réservé à la gestionnaire de rattachement de la personne qui a encaissé (`recouvPf`), le DCM consulte.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
 
+## Positions GPS et cartes
+Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
+se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
+au même endroit (`refinePdvGps`). `pdvGps` : correction sur place par le commercial BBL, DCM prévenu. Aucun suivi des équipes en dehors des visites.
+
 ## Demandes en attente de stock
 La part demandée au-delà du stock (`wait` dans `visitFinish` et `sale`, ou `demandCreate`) est rangée dans `orders` avec `demand: true` : ni vente,
 ni réservation. `demandServe` vend ce qui est disponible (à payer par le PDV) et laisse le reste en attente ; livraison refusée = demande remise en attente.
