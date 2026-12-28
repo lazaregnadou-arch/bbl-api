@@ -48,6 +48,14 @@ Prix d'achat et marges ne sont envoyés qu'au DCM, au DG, au DAF, au gestionnair
 Un PDV est compté une fois par son identifiant ; un doublon confirmé rejoint l'original. « Première visite » : jamais visité par aucun acteur (`firstVisit`, gardé sur la fiche).
 Taux de revisite : PDV visités au moins deux fois dans la période / PDV distincts visités. Couverture : PDV du portefeuille visités / PDV du portefeuille.
 
+## Business Insights & Alertes
+Onglet `ins` (application : `src/insights.js`). Calculs dans `shared/engine.js`, partagés par le serveur et l'application.
+- `BIZ` : 12 alertes et seuils par défaut (vigilance, majeure, critique). `bizScan` cherche les anomalies, `bizSweep` met `S.biz` à jour : ouverture, aggravation sans doublon, résolution automatique, remontée hiérarchique (`bizChain`, délais 72/48/24 h). Serveur : toutes les 5 minutes, au démarrage et 20 secondes après une opération. L'alerte « PDV approvisionné non visité » vient de `S.suivi`.
+- Baisses : 28 derniers jours contre les 28 précédents, à partir de 3 ventes (5 visites productives) sur la période de comparaison. R/O et projection : journées terminées, à partir du 3e jour d'activité du mois.
+- Réglages du DCM dans `params.biz` : `bizParams`, `bizRule` (seuil par structure, produit, catégorie ou type de PDV), `bizDelays`, `bizReset` ; historique dans `S.bizLog`. `bizAct` : prise en charge et commentaire, ne ferme jamais une alerte.
+- `absSave`, `absDecide` : absences des commerciaux ; validées, elles sont exclues des jours travaillés (`daysWorked`).
+- `bizSnap`, `bizDelta`, `bizContrib`, `bizVisits` : comparaisons à durée égale et contributions. La marge n'est jamais transmise aux commerciaux, aux commerciaux de structure ni aux gestionnaires.
+
 ## Suivi des PDV après approvisionnement
 `suiviSweep` tient `S.suivi` à jour (serveur : toutes les 5 minutes et au démarrage). Compteur : jours depuis `pdv.lastEff`, dernière visite terminée et géolocalisée près du PDV ; à défaut, depuis la première livraison.
 Seuils `params.suivi` (14, 21, 30 par défaut), modifiés par le DCM seul (`suiviParams`). `visitFinish` lève l'alerte et garde l'auteur, le délai, la vente et les recouvrements liés.
