@@ -717,7 +717,7 @@ function seed() {
         var p = c === 'com2' ? pick(core) : pick(Math.random() < .7 ? core : list); if (p.created > t - d * DAY) continue;
         var b0 = t - d * DAY; var ts = b0 - b0 % DAY + rnd(7.5, 17.5) * HOUR; var sold = Math.random() < (c === 'com1' ? .55 : .38);
         St.visits.push({ id: ref('VIS'), pdv: p.id, by: c, ts: ts, startTs: ts, endTs: ts + ri(8, 25) * 60000, gps: { acc: ri(4, 40), dist: ri(3, 70), demo: true }, photo: true, result: sold ? 'Vente réalisée' : pick(['Stock suffisant', 'Refus d’achat', 'PDV fermé']), status: 'valide', avail: {} });
-        p.lastVisit = Math.max(p.lastVisit || 0, ts);
+        p.lastVisit = Math.max(p.lastVisit || 0, ts); p.firstVisit = Math.min(p.firstVisit || ts, ts);
       } });
     St.pdvs.filter(function (p) { return t - p.created < 30 * DAY; }).forEach(function (p) { if (Math.random() < .7 && !p.firstSale) { var pr = pick(PRODUCTS.filter(function (x) { return !x.alc || p.alc; })); addSale({ ts: p.created + DAY, seller: 'org:' + p.org, buyer: p.id, lines: [{ sku: pr.sku, units: PK * 2 }], by: p.com, deliv: 'livrée' }); } });
     St.alerts.push({ id: ref('ALT'), ts: t - 3 * HOUR, prio: 'P1', kind: 'Rupture critique', target: 'org:d1', sku: 'BBL-MGT-250', status: 'ouverte', note: 'Stock à 0 constaté à l’inventaire' });
@@ -1099,7 +1099,7 @@ var CMD = {
     var w = demandLines(p.wait); if (w.length) { var dm = addDemand(a.role === 'commercial' && p.mode === 'direct' ? 'com:' + me.id : 'org:' + x.org, x, w, a, v.id, ts); v.demand = dm.id; msg += ' · en attente de stock : ' + demandText(dm); }
     var vr = visitVisibility(p, a, x, v, ts, gps);
     if (vr && vr.dep.length) msg += ' · ' + vr.dep.reduce(function (s0, d) { return s0 + d.qty; }, 0) + ' support(s) de visibilité ' + (vr.pending ? 'en attente de régularisation (stock insuffisant)' : 'déployé(s)');
-    if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts);
+    if (!open) S.visits.push(v); delete v.legacy; x.lastVisit = Math.max(x.lastVisit || 0, ts); x.firstVisit = Math.min(x.firstVisit || ts, ts);
     var meName = a.role === 'commercial' ? me.name : actorKeyName(key);
     x.stock = {}; Object.keys(v.avail).forEach(function (k) { var s = v.avail[k]; if (s) x.stock[k] = s === 'present' ? 1 : 0; }); x.stockAt = ts;
     Object.keys(v.avail).filter(function (k) { return v.avail[k] === 'absent'; }).forEach(function (k) { if (!S.alerts.some(function (al) { return al.target === x.id && al.sku === k && al.status !== 'résolue'; })) {
@@ -1315,7 +1315,7 @@ function pilotScope(a, q) {
   else { sc.kind = 'nat'; sc.name = 'National'; sc.orgs = ACTORS().map(ido); var C = COMS().map(ido); sc.coms = C; sc.ids = C; sc.vids = C.concat(sc.orgs);
     sc.locs = ['dir'].concat(S.users.filter(function (x) { return x.role === 'GEST' && x.status !== 'inactif'; }).map(function (x) { return 'gst:' + x.id; }), S.users.filter(function (x) { return x.role === 'COM' && (x.status !== 'inactif' || totalUnits('com:' + x.id)); }).map(function (x) { return 'com:' + x.id; }), sc.orgs.map(onLoc));
     S_ = V_ = P_ = function () { return true; }; }
-  if (q.reg || q.city || q.cmn || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (p) { if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.cmn || p.commune === q.cmn) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[p.id] = 1; }); }
+  if (q.reg || q.city || q.cmn || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (d) { var p = d.dupOf && pdv(d.dupOf) || d; if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.cmn || p.commune === q.cmn) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[d.id] = 1; }); }
   var F = sc.F, wrapS = function (f) { return function (s) { return (!F || F[s.buyer]) && f(s); }; }, wrapV = function (f) { return function (v) { return !v.open && v.status !== 'contestée' && (!F || F[v.pdv]) && f(v); }; };
   sc.sale = wrapS(S_); sc.visit = wrapV(V_); sc.pdv = function (p) { return !p.dupOf && (!F || !!F[p.id]) && P_(p); }; if (sc.net) sc.net = { sale: wrapS(sc.net.sale), visit: wrapV(sc.net.visit) }; if (sc.direct) sc.direct = wrapS(sc.direct);
   return sc;
@@ -1325,12 +1325,52 @@ var soldVisit = function (v) { return !!v.sale || ['Vente réalisée', 'Commande
 function saleTotals(L, sku) { var r = { n: 0, ca: 0, packs: 0, by: {}, pdv: {} }; L.forEach(function (s) { var on = false; s.lines.forEach(function (l) { if (sku && l.sku !== sku) return; on = true; var b = r.by[l.sku] || (r.by[l.sku] = { ca: 0, packs: 0, pdv: {} }), k = l.units / P(l.sku).upp; b.ca += l.total; b.packs += k; b.pdv[s.buyer] = 1; r.ca += l.total; r.packs += k; });
   if (on) { r.n++; r.pdv[s.buyer] = (r.pdv[s.buyer] || 0) + 1; } }); r.buyers = Object.keys(r.pdv).length; return r; }
 function pilotSales(sc, a, b, pred) { var f = pred || sc.sale; return saleTotals(S.sales.filter(function (s) { return s.ts >= a && s.ts < b && f(s); }), sc.sku); }
+/* identifiant unique d'un PDV : un doublon confirmé est compté avec le PDV d'origine */
+function pdvKeys() { var D = {}; S.pdvs.forEach(function (p) { if (p.dupOf) D[p.id] = p.dupOf; }); return function (id) { return D[id] || id; }; }
+/* ============ Qualité des visites : récurrence ou expansion ============
+   first : date de la toute première visite de chaque PDV, par n'importe quel acteur (gardée sur la fiche : la même pour tous les profils). */
+function visitIndex() {
+  var key = pdvKeys(), F = {}, put = function (id, ts) { var k = key(id); if (ts && (!F[k] || ts < F[k])) F[k] = ts; };
+  S.pdvs.forEach(function (p) { put(p.id, p.firstVisit); }); S.visits.forEach(function (v) { if (!v.open && v.status !== 'contestée') put(v.pdv, v.ts); }); return { key: key, first: F };
+}
+/* indicateurs d'un périmètre sur [a, b[ ; portefeuille : PDV du périmètre créés avant b */
+function visitStats(sc, a, b, ix) {
+  var V = sc.vAll || (sc.vAll = S.visits.filter(sc.visit)), D = sc.dAll || (sc.dAll = S.pdvs.filter(sc.pdv)), A = sc.sAll || (sc.sAll = S.sales.filter(sc.sale)), U = {}, sold = {}, n = 0, inP = function (x) { return x >= a && x < b; };
+  V.forEach(function (v) { if (inP(v.ts)) { var k = ix.key(v.pdv); n++; U[k] = (U[k] || 0) + 1; } }); A.forEach(function (s) { if (inP(s.ts) && (!sc.sku || s.lines.some(function (l) { return l.sku === sc.sku; }))) sold[ix.key(s.buyer)] = 1; });
+  var ids = Object.keys(U), first = ids.filter(function (k) { return ix.first[k] >= a; }), pf = D.filter(function (p) { return p.created < b; }), miss = pf.filter(function (p) { return !U[p.id]; }), again = ids.filter(function (k) { return U[k] > 1; }).length, d = ids.length;
+  return { U: U, sold: sold, firstIds: first, missedIds: miss.map(function (p) { return p.id; }), pf: pf, a: a, b: b, visits: n, distinct: d, first: first.length, already: d - first.length, created: D.filter(function (p) { return inP(p.created); }).length, newSold: first.filter(function (k) { return sold[k]; }).length,
+    portfolio: pf.length, missed: miss.length, inPf: pf.length - miss.length, cover: pf.length ? roOf(pf.length - miss.length, pf.length) : null, again: again, revisit: d ? roOf(again, d) : null, freq: d ? Math.round(n / d * 10) / 10 : null };
+}
+/* n périodes avant ; dates libres : même nombre de jours juste avant */
+function periodBefore(per) { if (per.kind === 'perso') { var n = per.b - per.a; return { kind: 'perso', a: per.a - n, b: per.a }; } return pilotPeriod({ per: per.kind, d: dayKey(per.a - DAY) }, per.a); }
+/* période et période précédente, à durée égale si la période est en cours ; verdict : ce que l'évolution veut dire */
+function visitReport(sc, per, ix) {
+  ix = ix || visitIndex(); var p = periodBefore(per), pb = per.over ? p.b : Math.min(p.b, p.a + per.end - per.a), c = visitStats(sc, per.a, per.end, ix), o = visitStats(sc, p.a, pb, ix), v, up = c.distinct > o.distinct;
+  var dp = c.distinct + ' PDV distincts contre ' + o.distinct + ' à la période précédente', f = c.first + ' visité(s) pour la première fois';
+  if (!c.visits) v = { k: 'rien', label: 'Aucune visite', txt: o.visits ? 'Aucune visite sur la période, contre ' + o.visits + ' à la période précédente.' : 'Aucune visite sur la période.' };
+  else if (!o.visits) v = { k: 'neuf', label: 'Pas de comparaison', txt: 'Aucune visite à la période précédente. ' + c.distinct + ' PDV distincts visités, dont ' + f + '.' };
+  else if (up && c.first) v = { k: 'exp', label: 'Expansion', txt: 'La couverture s’élargit : ' + dp + ', dont ' + f + '.' };
+  else if (up) v = { k: 'ret', label: 'Retour vers des PDV connus', txt: dp + ', mais tous avaient déjà été visités : le réseau est mieux suivi, sans prospection.' };
+  else if (c.visits >= o.visits) v = { k: 'rec', label: 'Récurrence', txt: c.visits + ' visites contre ' + o.visits + ', sans élargir la couverture : ' + dp + ', dont ' + f + '.' };
+  else v = { k: 'bas', label: c.distinct < o.distinct ? 'Recul' : 'Moins de visites', txt: c.visits + ' visites contre ' + o.visits + ' ; ' + dp + ', dont ' + f + '.' };
+  return { cur: c, prev: o, pw: [p.a, pb], verdict: v };
+}
+/* suite de périodes, de la plus ancienne à celle choisie */
+var SERIES_N = { jour: 14, semaine: 12, mois: 12, trimestre: 8, annee: 5 };
+function visitSeries(sc, per, ix) { var L = [], p = per; if (p.kind === 'perso') p = pilotPeriod({ per: 'mois', d: dayKey(per.end - 1) }, per.end - 1); for (var i = 0, n = SERIES_N[p.kind]; i < n; i++) { L.unshift({ per: p, r: visitStats(sc, p.a, p.end || p.b, ix) }); p = periodBefore(p); p.end = p.b; } return L; }
+/* par région, ville, zone, type ou catégorie : de la couverture la plus faible à la plus forte */
+function visitGroups(sc, Q, k) {
+  var of = function (p) { return (k === 'reg' ? regionOf(p.city) : k === 'city' ? p.city : k === 'zone' ? zoneOf(p) : k === 'type' ? p.type : p.classe) || '?'; }, G = {}, get = function (p) { var n = of(p); return G[n] || (G[n] = { name: n, pdvs: 0, visited: 0, visits: 0, first: 0, created: 0, p0: 0, v0: 0 }); }, c = Q.cur, by = {};
+  S.pdvs.forEach(function (p) { by[p.id] = p; }); c.pf.forEach(function (p) { var g = get(p); g.pdvs++; if (c.U[p.id]) g.visited++; if (p.created >= c.a) g.created++; }); Q.prev.pf.forEach(function (p) { var g = get(p); g.p0++; if (Q.prev.U[p.id]) g.v0++; });
+  Object.keys(c.U).forEach(function (id) { if (by[id]) get(by[id]).visits += c.U[id]; }); c.firstIds.forEach(function (id) { if (by[id]) get(by[id]).first++; });
+  return Object.keys(G).map(function (n) { var g = G[n]; g.cover = g.pdvs ? roOf(g.visited, g.pdvs) : null; g.before = g.p0 ? roOf(g.v0, g.p0) : null; return g; }).sort(function (x, y) { return (x.cover == null ? 101 : x.cover) - (y.cover == null ? 101 : y.cover) || y.pdvs - x.pdvs; });
+}
 /* activité d'un périmètre sur [a, b[ ; l'état des PDV (actifs, inactifs) est celui d'aujourd'hui */
 function pilotStats(sc, a, b) {
-  var inP = function (x) { return x >= a && x < b; }, V = S.visits.filter(function (v) { return inP(v.ts) && sc.visit(v); }), D = S.pdvs.filter(sc.pdv), U = {}, r = pilotSales(sc, a, b), sold = V.filter(soldVisit).length; V.forEach(function (v) { U[v.pdv] = (U[v.pdv] || 0) + 1; });
-  var su = {}; V.forEach(function (v) { if (soldVisit(v)) su[v.pdv] = 1; }); var uq = Object.keys(U).length;
+  var inP = function (x) { return x >= a && x < b; }, V = S.visits.filter(function (v) { return inP(v.ts) && sc.visit(v); }), D = S.pdvs.filter(sc.pdv), U = {}, r = pilotSales(sc, a, b), sold = V.filter(soldVisit).length; var key = pdvKeys(); V.forEach(function (v) { var k = key(v.pdv); U[k] = (U[k] || 0) + 1; });
+  var su = {}; V.forEach(function (v) { if (soldVisit(v)) su[key(v.pdv)] = 1; }); var uq = Object.keys(U).length;
   var L = S.sales.filter(function (s) { return inP(s.ts) && s.seller.indexOf('org:') === 0 && sc.sale(s); }), am = 0, rv = 0; L.forEach(function (s) { am += s.amount; rv += s.reversed || 0; });
-  return Object.assign(r, { visits: V.length, visited: uq, V: V, sold: sold, unsold: V.length - sold, pdvSold: Object.keys(su).length, pdvUnsold: uq - Object.keys(su).length, transfo: V.length ? roOf(sold, V.length) : null, freq: uq ? V.length / uq : 0,
+  return Object.assign(r, { b: b, visits: V.length, visited: uq, V: V, sold: sold, unsold: V.length - sold, pdvSold: Object.keys(su).length, pdvUnsold: uq - Object.keys(su).length, transfo: V.length ? roOf(sold, V.length) : null, freq: uq ? V.length / uq : 0,
     pdvs: D, actifs: D.filter(isActive).length, inactifs: D.filter(function (p) { return pdvStatus(p) === 'Inactif'; }).length, crees: D.filter(function (p) { return inP(p.created); }).length, nouveaux: D.filter(function (p) { return inP(p.created) && p.firstSale; }).length, recouv: am ? roOf(rv, am) : null, owed: am - rv });
 }
 /* objectifs du périmètre : lignes de goalReport ; national : objectifs des commerciaux BBL (à défaut, des structures), visites de tous */
@@ -1405,8 +1445,8 @@ function networkGrowth(pdvs, n, t) {
 }
 /* couverture terrain : par ville (par commune à Abidjan) ; insuffisante si moins de la moitié des PDV ont été visités dans la période */
 function pilotZones(R) {
-  var Z = {}, vis = {}; R.V.forEach(function (v) { vis[v.pdv] = 1; });
-  R.pdvs.forEach(function (p) { var n = zoneOf(p), z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
+  var Z = {}, vis = {}, key = pdvKeys(); R.V.forEach(function (v) { vis[key(v.pdv)] = 1; });
+  R.pdvs.forEach(function (p) { if (p.created >= R.b) return; var n = zoneOf(p), z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
   return Object.keys(Z).map(function (k) { var z = Z[k]; z.rate = roOf(z.visited, z.pdvs); z.low = z.rate < 50; return z; }).sort(function (x, y) { return x.rate - y.rate || y.pdvs - x.pdvs; });
 }
 /* acteurs d'un périmètre, par catégorie (groupes d'acteurs distincts) */
@@ -1604,6 +1644,8 @@ function upgrade71(st) {
   st.recouv.forEach(function (r) { if (!r.names) r.names = { pdv: nm(st.pdvs, r.pdv), by: nk(r.by), seller: nk(r.seller) }; });
   // schéma 78 : prix de vente d'origine figés dans chaque contrat ; modifier le prix de base ne change plus aucun catalogue
   (st.contracts || []).forEach(function (c) { var o = c.pvs || {}, q = c.prices || {}; (st.products || []).forEach(function (p) { if (o[p.sku] == null) o[p.sku] = p.pv; if (q[p.sku] == null) q[p.sku] = p.cess; }); c.pvs = o; c.prices = q; });
+  // date de la première visite de chaque PDV, reprise de l'historique des visites
+  var fv = {}; (st.visits || []).forEach(function (v) { if (!v.open && v.status !== 'contestée' && v.ts && (!fv[v.pdv] || v.ts < fv[v.pdv])) fv[v.pdv] = v.ts; }); (st.pdvs || []).forEach(function (p) { if (!p.firstVisit && fv[p.id]) p.firstVisit = fv[p.id]; });
   if (from >= 71) { st.schema = SCHEMA; st.upgradedAt = now(); return st; }
   st.vis = st.vis || visBlank(); var b = visBlank(); Object.keys(b).forEach(function (k) { if (st.vis[k] === undefined) st.vis[k] = b[k]; });
   st.opLog = st.opLog || [];
@@ -2258,7 +2300,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, marginOf: marginOf, priceCatalog: priceCatalog, priceNext: priceNext, priceLog: priceLog, basePrice: basePrice, gpsIssue: gpsIssue, zoneOf: zoneOf, mapCoverage: mapCoverage, networkGrowth: networkGrowth, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, visitIndex: visitIndex, visitStats: visitStats, visitReport: visitReport, visitSeries: visitSeries, visitGroups: visitGroups, marginOf: marginOf, priceCatalog: priceCatalog, priceNext: priceNext, priceLog: priceLog, basePrice: basePrice, gpsIssue: gpsIssue, zoneOf: zoneOf, mapCoverage: mapCoverage, networkGrowth: networkGrowth, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, recouvPf: recouvPf, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée

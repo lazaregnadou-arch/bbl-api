@@ -43,6 +43,11 @@ Seul le DCM écrit : `pricesSet`, `pricesCancel` (prix programmés), `productUpd
 Lecture : `priceCatalog`, `priceNext`, `priceLog`. Marge = vente − achat, en % du prix d'achat. Chaque ligne de vente garde `price`, `conv` et `cost`.
 Prix d'achat et marges ne sont envoyés qu'au DCM, au DG, au DAF, au gestionnaire senior et à la structure concernée.
 
+## Qualité des visites
+`visitReport` compare une période à la précédente (à durée égale si elle est en cours) ; `visitSeries` et `visitGroups` donnent l'évolution et les regroupements.
+Un PDV est compté une fois par son identifiant ; un doublon confirmé rejoint l'original. « Première visite » : jamais visité par aucun acteur (`firstVisit`, gardé sur la fiche).
+Taux de revisite : PDV visités au moins deux fois dans la période / PDV distincts visités. Couverture : PDV du portefeuille visités / PDV du portefeuille.
+
 ## Positions GPS et cartes
 Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
 se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
