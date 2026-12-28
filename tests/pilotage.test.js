@@ -76,7 +76,7 @@ test('alertes : chacun ne voit que son périmètre, les plus graves d’abord', 
   const S = E.seed(); E.bindState(S); const see = a => { E.bindState(E.viewFor(S, a)); try { return E.pilotAlerts(a); } finally { E.bindState(S); } };
   for (const a of [MGR, { role: 'commercial', ref: 'com1' }, { role: 'partenaire', ref: 'p1' }, { role: 'distributeur', ref: 'd1' }, { role: 'cdi', ref: 'ci1' }]) { const L = see(a); assert.ok(L.every((x, i) => !i || L[i - 1].lvl <= x.lvl), a.role); assert.ok(L.every(x => x.to && x.kind && x.who)); }
   assert.ok(see({ role: 'distributeur', ref: 'd1' }).every(x => !x.to.act || x.to.act === 'd1' || S.users.some(u => u.id === x.to.act && u.org === 'd1')), 'jamais un autre distributeur');
-  assert.ok(see({ role: 'gest', ref: S.users.find(u => u.role === 'GEST').id }).every(x => /stock|rupture|demande|livraison|envoi|approvisionnement|écart/i.test(x.kind)), 'gestionnaire : stock uniquement');
+  assert.ok(see({ role: 'gest', ref: S.users.find(u => u.role === 'GEST').id }).every(x => /stock|rupture|demande|livraison|envoi|approvisionnement|écart|^PDV sans visite/i.test(x.kind)), 'gestionnaire : stock et suivi de ses PDV');
 });
 
 test('objectifs : les versions précédentes d’un mois sont conservées', () => {

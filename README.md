@@ -48,6 +48,11 @@ Prix d'achat et marges ne sont envoyés qu'au DCM, au DG, au DAF, au gestionnair
 Un PDV est compté une fois par son identifiant ; un doublon confirmé rejoint l'original. « Première visite » : jamais visité par aucun acteur (`firstVisit`, gardé sur la fiche).
 Taux de revisite : PDV visités au moins deux fois dans la période / PDV distincts visités. Couverture : PDV du portefeuille visités / PDV du portefeuille.
 
+## Suivi des PDV après approvisionnement
+`suiviSweep` tient `S.suivi` à jour (serveur : toutes les 5 minutes et au démarrage). Compteur : jours depuis `pdv.lastEff`, dernière visite terminée et géolocalisée près du PDV ; à défaut, depuis la première livraison.
+Seuils `params.suivi` (14, 21, 30 par défaut), modifiés par le DCM seul (`suiviParams`). `visitFinish` lève l'alerte et garde l'auteur, le délai, la vente et les recouvrements liés.
+Une alerte annulée (seuil relevé, visite transmise en retard, doublon) ne compte dans aucun indicateur.
+
 ## Positions GPS et cartes
 Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
 se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
