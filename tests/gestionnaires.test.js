@@ -134,11 +134,13 @@ test('refus par défaut : aucune commande métier exécutable par un gestionnair
   const st = E.seed(); E.bindState(st);
   // exception décidée le 12/12/2026 : la gestionnaire gère son propre stock (elle approvisionne son portefeuille) — liste fermée, rien d'autre
   const STOCK = ['mvRequest', 'mvApprove', 'mvRefuse', 'mvShip', 'mvReceive', 'mvDecline', 'mvCancel'];
-  assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gest).filter(c => c !== 'notifRead').sort(), STOCK.slice().sort());
+  // depuis le 28/12/2026, la gestionnaire (pas la senior) confirme aussi les recouvrements dont elle reçoit les fonds
+  const REC = ['recouvConfirm', 'recouvReject'];
+  assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gest).filter(c => c !== 'notifRead').sort(), STOCK.concat(REC).sort());
   // depuis le 27/12/2026, la gestionnaire senior tient le stock du Dépôt BBL : même liste fermée
-  assert.deepEqual(E.READ_ONLY_ROLES.gsenior, E.READ_ONLY_ROLES.gest);
+  assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gsenior).filter(c => c !== 'notifRead').sort(), STOCK.slice().sort());
   for (const role of [{ role: 'gsenior', ref: 'gs1' }, { role: 'gest', ref: 'g1' }]) for (const c of cmds) {
-    if (c === 'notifRead') continue; if (STOCK.includes(c)) { assert.throws(() => E.runCommand(c, {}, role), undefined, c); continue; }
+    if (c === 'notifRead') continue; if (STOCK.includes(c) || (role.role === 'gest' && REC.includes(c))) { assert.throws(() => E.runCommand(c, {}, role), undefined, c); continue; }
     assert.throws(() => E.runCommand(c, {}, role), /non autorisée/, role.role + ' / ' + c); }
   assert.doesNotThrow(() => E.runCommand('notifRead', { to: 'g1' }, { role: 'gest', ref: 'g1' }));
   assert.throws(() => E.runCommand('notifRead', { to: 'g2' }, { role: 'gest', ref: 'g1' }), /autre utilisateur/);

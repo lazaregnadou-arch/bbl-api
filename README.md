@@ -34,7 +34,7 @@ Restauration, serveur arrêté : `node src/server.js --restaurer-complet <fichie
 
 ## Recouvrement auprès des PDV (schéma 75)
 Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en attente (`wait`) ; reste dû = `amount − paid`. Un recouvrement
-(`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` (DCM).
+(`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : réservé à la gestionnaire de rattachement de la personne qui a encaissé (`recouvPf`), le DCM consulte.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
 
 ## Demandes en attente de stock
