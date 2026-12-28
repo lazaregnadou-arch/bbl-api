@@ -57,7 +57,7 @@ test('stock : un transfert interne n’est ni une entrée ni une vente ; couvert
 });
 
 test('doublons : proximité seule jamais retenue ; décision du DCM ; un doublon confirmé ne compte plus en recrutement', () => {
-  const S = base(), C = { role: 'commercial', ref: 'c1' }, C2 = { role: 'commercial', ref: 'c2' }, G = { lat: 5.36, lng: -3.99, city: 'Abidjan', commune: 'Cocody', type: 'Bar' };
+  const S = base(), C = { role: 'commercial', ref: 'c1' }, C2 = { role: 'commercial', ref: 'c2' }, G = { lat: 5.36, lng: -3.99, acc: 8, city: 'Abidjan', commune: 'Cocody', type: 'Bar' };
   const a = E.runCommand('pdvCreate', { ...G, name: 'Chez Awa', gerant: 'Awa Koné', org: 'd1' }, C).id; S.pdvs.find(p => p.id === a).created -= DAY;
   const near = E.runCommand('pdvCreate', { ...G, name: 'Quincaillerie Moderne', org: 'd1' }, C).id; assert.equal(E.pdvMatch({ lat: 5.36, lng: -3.99 }).every(m => m.level === 'proche'), true); assert.equal(E.dupPairs().length, 0, 'voisins : aucun soupçon');
   const b = E.runCommand('pdvCreate', { ...G, name: 'Espace Awa', gerant: 'AWA KONE', org: 'dir' }, C2).id; const L = E.dupPairs(); assert.equal(L.length, 1); assert.deepEqual([L[0].n.id, L[0].o.id, L[0].dec], [b, a, null]); assert.ok(L[0].why.includes('même gérant'));

@@ -70,6 +70,7 @@ test('pdv-match : le commercial sait si le PDV existe déjà ; ceux d’un autre
   r = await k.req('pdv-match', { name: 'maquis test doublon', tel: '+225 0712345678' }); assert.equal(r.status, 200);
   assert.equal(r.body.matches[0].name, 'Maquis Test Doublon'); assert.ok(r.body.matches[0].id); assert.equal(r.body.matches[0].mine, true); assert.equal(r.body.matches[0].level, 'sûr');
   // recréer le même PDV est refusé par le serveur (garde-fou), sauf confirmation explicite
+  { const s = await (await as('admin')).req('state?since=0'); assert.ok(!(s.body.state.notifs || []).some(n => /Doublon de PDV/.test(n.title) && /Test/.test(n.body)), 'un PDV n’est jamais signalé comme doublon de lui-même'); }
   r = await k.req('cmd', { cmd: 'pdvCreate', payload: { type: 'Maquis', name: 'Maquis Test Doublon', tel: '0712345678', commune: 'Cocody', org: 'd1' } }); assert.ok(r.status >= 400 && /existe déjà/.test(JSON.stringify(r.body)));
   r = await k.req('pdv-match', { tel: '0598765432' }); const m = r.body.matches.find(x => x.name === 'Cave Test Awa');
   assert.ok(m && m.id === null && m.mine === false && !('com' in m), 'PDV d’un autre commercial : signalé sans identifiant');

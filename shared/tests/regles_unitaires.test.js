@@ -198,5 +198,7 @@ test('anti-doublon depuis la vente : le PDV d’une autre structure n’est jama
   assert.throws(() => run('pdvCreate', { type: 'Boutique', name: own.name, commune: own.commune, tel: '0798765432' }, D1), e => e.biz && e.message.includes(own.name) && /Choisissez-le dans la liste/.test(e.message));
   const far = S.pdvs.find(x => x.org === 'd2'); far.phone = '05 44 33 22 11';
   assert.throws(() => run('pdvCreate', { type: 'Boutique', name: far.name, commune: far.commune, tel: '0544332211' }, D1), e => e.biz && !e.message.includes(far.name) && /autre structure/.test(e.message));
+  // une alerte, pas un blocage : la structure confirme, le DCM et le commercial BBL sont prévenus
+  const nb = S.notifs.length, rc = run('pdvCreate', { type: 'Boutique', name: far.name, commune: far.commune, tel: '0544332211', confirmNew: true }, D1); assert.equal(S.pdvs.find(x => x.id === rc.id).org, 'd1'); assert.ok(S.notifs.some(n => n.to === 'mgr' && /Doublon/.test(n.title))); void nb;
   void other;
 });

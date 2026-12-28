@@ -40,7 +40,9 @@ Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. San
 ## Positions GPS et cartes
 Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
 se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
-au même endroit (`refinePdvGps`). `pdvGps` : correction sur place par le commercial BBL, DCM prévenu. Aucun suivi des équipes en dehors des visites.
+au même endroit (`refinePdvGps`). Contrôlée aussi à la création : au-delà de 50 m, le PDV est créé sans position (`gpsRej`). `gpsIssue` : positions à corriger ;
+`mapCoverage` : zones couvertes, peu couvertes ou sans PDV ; `networkGrowth` : nouveaux PDV par mois. Une ressemblance n'est jamais bloquante : l'auteur
+confirme (`confirmNew`), le DCM est prévenu ; hors connexion, le PDV est créé avec l'identifiant choisi par le téléphone (`pdvt…`). `pdvGps` : correction sur place par le commercial BBL, DCM prévenu. Aucun suivi des équipes en dehors des visites.
 
 ## Demandes en attente de stock
 La part demandée au-delà du stock (`wait` dans `visitFinish` et `sale`, ou `demandCreate`) est rangée dans `orders` avec `demand: true` : ni vente,

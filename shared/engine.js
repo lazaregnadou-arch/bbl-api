@@ -34,14 +34,18 @@ function must(cond, msg) { if (!cond) fail(msg); }
 
 /* ---------- Géographie ---------- */
 var CITIES = { 'Abidjan': [262, 300], 'Bouaké': [238, 168], 'Yamoussoukro': [214, 205], 'San-Pédro': [118, 318], 'Daloa': [150, 205], 'Korhogo': [200, 62], 'Man': [72, 182] };
-var CITY_GPS = { 'Abidjan': [5.3600, -4.0083], 'Bouaké': [7.6900, -5.0300], 'Yamoussoukro': [6.8276, -5.2893], 'San-Pédro': [4.7485, -6.6363], 'Daloa': [6.8770, -6.4503], 'Korhogo': [9.4580, -5.6296], 'Man': [7.4125, -7.5538] };
+var CITY_GPS = { 'Abidjan': [5.3600, -4.0083], 'Bouaké': [7.6900, -5.0300], 'Yamoussoukro': [6.8276, -5.2893], 'San-Pédro': [4.7485, -6.6363], 'Daloa': [6.8770, -6.4503], 'Korhogo': [9.4580, -5.6296], 'Man': [7.4125, -7.5538],
+  'Bingerville': [5.356, -3.885], 'Anyama': [5.494, -4.052], 'Grand-Bassam': [5.212, -3.739], 'Bonoua': [5.273, -3.596], 'Aboisso': [5.475, -3.207], 'Abengourou': [6.730, -3.496], 'Adzopé': [6.107, -3.862], 'Agboville': [5.928, -4.213], 'Dabou': [5.326, -4.377], 'Jacqueville': [5.205, -4.414], 'Tiassalé': [5.898, -4.823],
+  'Katiola': [8.137, -5.101], 'Dimbokro': [6.650, -4.705], 'Toumodi': [6.558, -5.018], 'Bongouanou': [6.652, -4.204], 'Daoukro': [7.059, -3.963], 'Soubré': [5.785, -6.594], 'Sassandra': [4.954, -6.085], 'Tabou': [4.423, -7.353], 'Issia': [6.492, -6.586], 'Bouaflé': [6.990, -5.744], 'Sinfra': [6.621, -5.911],
+  'Gagnoa': [6.132, -5.951], 'Divo': [5.837, -5.357], 'Oumé': [6.383, -5.417], 'Lakota': [5.847, -5.682], 'Ferkessédougou': [9.593, -5.194], 'Boundiali': [9.522, -6.487], 'Danané': [7.260, -8.155], 'Duékoué': [6.742, -7.349], 'Guiglo': [6.544, -7.493], 'Odienné': [9.505, -7.564], 'Séguéla': [7.961, -6.673], 'Mankono': [8.059, -6.190], 'Touba': [8.283, -7.684], 'Bondoukou': [8.040, -2.800], 'Bouna': [9.269, -2.995] }; // centre des villes, à quelques kilomètres près
+var COMMUNE_GPS = { 'Yopougon': [5.336, -4.089], 'Abobo': [5.416, -4.016], 'Cocody': [5.360, -3.967], 'Adjamé': [5.353, -4.024], 'Treichville': [5.293, -4.013], 'Marcory': [5.303, -3.982], 'Koumassi': [5.298, -3.951], 'Port-Bouët': [5.255, -3.964], 'Plateau': [5.323, -4.023], 'Attécoubé': [5.336, -4.041], 'Bingerville': [5.356, -3.885], 'Anyama': [5.494, -4.052], 'Songon': [5.318, -4.254] };
 var CI_SHAPE = 'M60,95 L115,40 L190,28 L260,40 L312,70 L318,130 L300,190 L310,250 L300,300 L240,318 L170,322 L110,330 L70,318 L58,270 L40,220 L50,170 L32,130 Z';
 /* ville saisie au clavier : une ville connue est reconnue sans tenir compte des accents ni des majuscules (« bouake » → « Bouaké ») ;
    toute autre ville est acceptée telle quelle (première lettre en majuscule). Les villes connues servent aux positions sur la carte. */
 var cityKey = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
 function cityName(s) {
   var v = String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 40); if (!v) return '';
-  var k = cityKey(v), known = Object.keys(CITIES).find(function (c) { return cityKey(c) === k; }); if (known) return known;
+  var k = cityKey(v), known = Object.keys(CITY_GPS).find(function (c) { return cityKey(c) === k; }); if (known) return known;
   var seen = (S && S.pdvs ? S.pdvs : []).concat(S && S.orgs ? S.orgs : [], S && S.users ? S.users : []).map(function (x) { return x.city; }).find(function (c) { return c && cityKey(c) === k; });
   return seen || v.charAt(0).toUpperCase() + v.slice(1);
 }
@@ -416,11 +420,17 @@ function cleanGps(g) {
   if (acc != null && acc >= 0) o.acc = Math.max(1, Math.round(acc)); if (at != null && !realTs(at).flag) o.at = at; if (d != null && o.lat == null) o.dist = Math.round(d); if (g.demo) o.demo = true;
   return o.lat == null && o.acc == null && o.dist == null ? null : o;
 }
-function setPdvGps(x, g) { x.lat = g.lat; x.lng = g.lng; x.gpsAcc = g.acc; x.gpsTs = g.at || now(); x.demoPos = false; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; }
+function setPdvGps(x, g) { x.gpsRej = null; x.lat = g.lat; x.lng = g.lng; x.gpsAcc = g.acc; x.gpsTs = g.at || now(); x.demoPos = false; var xy = gpsToMap(x.lat, x.lng); x.x = xy[0]; x.y = xy[1]; }
 function refinePdvGps(x, g) {
   if (!g || g.lat == null || g.acc == null || g.acc > GPS_REF_ACC) return false;
   if (x.lat != null && !x.demoPos) { var cur = x.gpsAcc || GPS_REF_ACC; if (cur <= 10 || g.acc > cur * 0.7 || haversine(x.lat, x.lng, g.lat, g.lng) > cur + g.acc) return false; }
   setPdvGps(x, g); return true;
+}
+/* position à corriger : jamais relevée, trop loin de la ville déclarée, ou à plus de 50 m près ; null si tout va bien */
+function gpsIssue(p) {
+  if (p.lat == null || p.demoPos) return { k: 'sans', t: p.gpsRej ? 'Relevé trop imprécis (±' + p.gpsRej + ' m), non retenu' : 'Aucune position relevée' };
+  var c = CITY_GPS[p.city], d = c ? haversine(c[0], c[1], p.lat, p.lng) : 0; if (d > 40000) return { k: 'ville', t: 'À ' + Math.round(d / 1000) + ' km de ' + p.city + ' : position ou ville à corriger' };
+  return p.gpsAcc > GPS_REF_ACC ? { k: 'imprecis', t: 'Position imprécise (±' + p.gpsAcc + ' m)' } : null;
 }
 /* distance entre le relevé et le PDV ; tolérance élargie si la position du PDV est elle-même imprécise */
 function gpsDist(x, g) { if (g && x.lat != null && g.lat != null) g.dist = Math.round(haversine(x.lat, x.lng, g.lat, g.lng)); }
@@ -1009,23 +1019,30 @@ var CMD = {
     // commercial BBL : jamais bloqué faute de structure rattachée — le PDV est livré par l'une de SES structures ou directement par BBL
     else { o = org(p.org); must(o && (o.type === 'BBL' || o.com === a.ref), 'Choisissez le distributeur ou le partenaire qui livrera ce PDV (ou BBL en direct).'); }
     // garde-fou anti-doublon côté serveur : un PDV quasi certainement identique n'est jamais recréé sans confirmation explicite du commercial
-    var dup = pdvMatch({ name: name, tel: p.tel, lat: p.lat, lng: p.lng, phash: p.phash, gerant: p.gerant }).filter(function (c) { return c.level === 'sûr'; })[0];
-    if (dup && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + ') : contactez votre commercial BBL avant de le créer.');
-    if (dup && !p.confirmNew) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : ' Faites la visite sur ce PDV.'));
+    // position contrôlée avant enregistrement : à 50 m près ou mieux, sinon le PDV est créé sans position et la prochaine visite précise la fixera
+    var late = !!p.offline, g = cleanGps({ lat: p.lat, lng: p.lng, acc: p.acc, at: p.at }), gOk = !!g && g.lat != null && g.acc != null && g.acc <= GPS_REF_ACC, gNear = !!g && g.lat != null && (g.acc || 0) <= 100; must(late || !g || !g.err, 'Coordonnées GPS hors Côte d’Ivoire.');
+    var dup = pdvMatch({ name: name, tel: p.tel, lat: gNear ? g.lat : null, lng: gNear ? g.lng : null, phash: p.phash, gerant: p.gerant }).filter(function (c) { return c.level === 'sûr'; })[0];
+    // une alerte, jamais un blocage : l'auteur peut confirmer qu'il s'agit d'un autre PDV, le DCM est alors prévenu. Création faite hors connexion : enregistrée (la visite en dépend), DCM prévenu
+    if (dup && !p.confirmNew && !late && bySt && dup.org !== o.id) fail('Ce point de vente semble déjà enregistré par une autre structure (' + dup.reasons.join(', ') + '). Vérifiez avec votre commercial BBL.');
+    if (dup && !p.confirmNew && !late) fail('Ce point de vente existe déjà : ' + dup.name + ' (' + dup.code + ', ' + dup.reasons.join(', ') + ').' + (bySt ? ' Choisissez-le dans la liste de la vente.' : dup.com !== a.ref ? ' Il est suivi par un autre commercial BBL.' : ' Faites la visite sur ce PDV.'));
     var city = cityName(p.city) || 'Abidjan'; must(str(p.commune), 'Commune / quartier obligatoire.');
-    var lat = p.lat != null ? +p.lat : null, lng = p.lng != null ? +p.lng : null; if (lat != null) must(inCI(lat, lng), 'Coordonnées GPS hors Côte d’Ivoire.');
+    var lat = gOk ? g.lat : null, lng = gOk ? g.lng : null;
     var xy = lat != null ? gpsToMap(lat, lng) : [(CITIES[city] || CITIES.Abidjan)[0] + rnd(-10, 10), (CITIES[city] || CITIES.Abidjan)[1] + rnd(-8, 8)];
-    var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++;
-    var x = { id: 'pdv' + n + 'n', code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
-      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: lat != null && p.acc != null ? Math.max(1, Math.round(+p.acc) || 1) : null, gpsTs: lat != null ? now() : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: now(), firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
-    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + ' écartée par ' + (bySt ? 'la structure' : 'le commercial') + ')' : ''));
-    var sus = dupPairs(x)[0]; if (sus) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + sus.o.name + ' (' + sus.o.code + ') · ' + sus.why.join(', '));
-    if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat == null ? ' (sans position GPS : à compléter lors de la prochaine visite)' : '') + ' — la première vente l’activera' }; },
+    var n = S.pdvs.length + 1; while (pdv('pdv' + n + 'n')) n++; // identifiant choisi par le téléphone : la visite continue sur ce PDV même sans réseau
+    var pid = /^pdvt[a-z0-9]{12,24}$/.test(p.id || '') ? p.id : 'pdv' + n + 'n'; must(!pdv(pid), 'Ce point de vente est déjà enregistré.');
+    var at0 = late ? realTs(p.ts).ts : now(), x = { id: pid, code: 'PDV-CI-' + city.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '-' + String(n).padStart(5, '0'), name: name, type: PDV_TYPES.indexOf(p.type) >= 0 ? p.type : 'Autre', city: city, commune: str(p.commune, 60), org: o.id, com: bySt ? o.com : a.ref, createdBy: bySt ? actorKey(a) : null,
+      x: xy[0], y: xy[1], lat: lat, lng: lng, gpsAcc: gOk ? g.acc : null, gpsTs: gOk ? g.at || now() : null, gpsRej: g && g.lat != null && !gOk ? g.acc || null : null, classe: ['A', 'B', 'C'].indexOf(p.classe) >= 0 ? p.classe : 'C', created: at0, firstSale: null, lastSale: null, lastVisit: null, phone: str(p.tel, 30) || '—', gerant: str(p.gerant, 80) || '', stock: {}, stockAt: null, alc: !!p.alc, photoId: p.photoId || null, phash: /^[0-9a-f]{16}$/.test(p.phash || '') ? [p.phash] : [] };
+    S.pdvs.push(x); audit('Création du PDV « ' + name + ' » par ' + who() + (bySt ? ' depuis une vente' : '') + (dup ? ' (ressemblance avec ' + dup.name + (p.confirmNew ? ' écartée par ' + (bySt ? 'la structure' : 'le commercial') : ' non vérifiée : créé hors connexion') + ')' : ''));
+    var sus = dupPairs(pdv(x.id))[0]; if (sus) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + sus.o.name + ' (' + sus.o.code + ') · ' + sus.why.join(', ')); else if (dup) notify('mgr', 'Doublon de PDV possible', x.name + ' (' + x.code + ') et ' + dup.name + ' (' + dup.code + ') · ' + dup.reasons.join(', '));
+    if (bySt) notify(o.com, 'Nouveau PDV créé par ' + shortName(o.id), name + ' · ' + x.commune + ' · ' + x.code + ' : à vérifier lors de votre prochaine visite'); return { id: x.id, msg: 'PDV créé' + (lat != null ? ((gpsIssue(x) || {}).k === 'ville' ? ' (attention, position ' + gpsIssue(x).t.toLowerCase() + ')' : '') : x.gpsRej ? ' (position trop imprécise, ±' + x.gpsRej + ' m : non retenue, elle sera fixée à la prochaine visite)' : ' (sans position GPS : à compléter lors de la prochaine visite)') + ' — la première vente l’activera' }; },
   /* correction du type d'un PDV déjà enregistré : son commercial BBL ou le DCM ; ancien et nouveau type gardés au journal */
   pdvType: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.');
     must(PDV_TYPES.indexOf(p.type) >= 0, 'Choisissez un type dans la liste.'); must(p.type !== x.type, 'Ce PDV est déjà enregistré comme « ' + x.type + ' ».');
     var old = x.type; x.type = p.type; audit('Type du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + old + ' → ' + x.type); if (isMgr(a) && x.com) notify(x.com, 'Type de PDV corrigé', x.name + ' · ' + old + ' → ' + x.type);
     return { msg: 'Type corrigé : ' + x.type }; },
+  /* ville et commune mal saisies : mêmes droits que le type */
+  pdvPlace: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.'); var c = cityName(p.city), m = str(p.commune, 60); must(c, 'Ville obligatoire.'); must(m, 'Commune / quartier obligatoire.');
+    must(c !== x.city || m !== x.commune, 'Aucun changement.'); audit('Lieu du PDV « ' + x.name + ' » (' + x.code + ') corrigé : ' + x.commune + ', ' + x.city + ' → ' + m + ', ' + c); x.city = c; x.commune = m; return { msg: 'Lieu corrigé : ' + m + ', ' + c }; },
   /* gérant et téléphone d'un PDV : son commercial BBL ou le DCM ; servent aussi à repérer les doublons */
   pdvContact: function (p, a) { needRole(a, ['commercial', 'manager']); var x = pdv(p.id); must(x && (isMgr(a) || pdvAllowed(a, x)), 'PDV hors de votre portefeuille.'); var g = str(p.gerant, 80) || '', t = str(p.tel, 30) || '—';
     must(g !== (x.gerant || '') || t !== x.phone, 'Aucun changement.'); audit('Contact du PDV « ' + x.name + ' » (' + x.code + ') : gérant ' + (x.gerant || '—') + ' → ' + (g || '—') + ', téléphone ' + x.phone + ' → ' + t); x.gerant = g; x.phone = t; return { msg: 'Fiche mise à jour' }; },
@@ -1276,7 +1293,7 @@ function pilotScope(a, q) {
   else { sc.kind = 'nat'; sc.name = 'National'; sc.orgs = ACTORS().map(ido); var C = COMS().map(ido); sc.coms = C; sc.ids = C; sc.vids = C.concat(sc.orgs);
     sc.locs = ['dir'].concat(S.users.filter(function (x) { return x.role === 'GEST' && x.status !== 'inactif'; }).map(function (x) { return 'gst:' + x.id; }), S.users.filter(function (x) { return x.role === 'COM' && (x.status !== 'inactif' || totalUnits('com:' + x.id)); }).map(function (x) { return 'com:' + x.id; }), sc.orgs.map(onLoc));
     S_ = V_ = P_ = function () { return true; }; }
-  if (q.reg || q.city || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (p) { if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[p.id] = 1; }); }
+  if (q.reg || q.city || q.cmn || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (p) { if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.cmn || p.commune === q.cmn) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[p.id] = 1; }); }
   var F = sc.F, wrapS = function (f) { return function (s) { return (!F || F[s.buyer]) && f(s); }; }, wrapV = function (f) { return function (v) { return !v.open && v.status !== 'contestée' && (!F || F[v.pdv]) && f(v); }; };
   sc.sale = wrapS(S_); sc.visit = wrapV(V_); sc.pdv = function (p) { return !p.dupOf && (!F || !!F[p.id]) && P_(p); }; if (sc.net) sc.net = { sale: wrapS(sc.net.sale), visit: wrapV(sc.net.visit) }; if (sc.direct) sc.direct = wrapS(sc.direct);
   return sc;
@@ -1343,10 +1360,31 @@ var COMM_ROLES = ['manager', 'dg', 'daf', 'gsenior', 'partenaire', 'distributeur
 function pilotComm(sc, a, b) { var In = {}, V = {}, R = { t: 0, n: 0, st: {}, org: {}, ag: {}, by: {} }, sg = sc.kind === 'cdi' ? sc.id : null, add = function (o, k, x) { o[k] = (o[k] || 0) + x; }; sc.orgs.forEach(function (x) { In[x] = 1; }); S.sales.forEach(function (s) { V[s.id] = s; });
   S.comm.forEach(function (c) { var s = V[c.sale]; if (c.ts < a || c.ts >= b || !(sg ? s && s.agent === sg && c.type === 'directe' : In[c.ben])) return; R.t += c.amount; R.n++; add(R.st, c.state, c.amount); add(R.org, c.ben, c.amount); add(R.ag, s && c.type === 'directe' && s.seller === 'org:' + c.ben ? s.agent || '' : '-', c.amount);
     if (s && c.type === 'directe' && !c.regul) s.lines.forEach(function (l) { add(R.by, l.sku, l.units / P(l.sku).upp * (l.price - l.cost)); }); }); return R; }
+/* zone d'un PDV : sa ville, ou sa commune dans le grand Abidjan */
+function zoneOf(p) { if (p.city !== 'Abidjan' && p.city !== 'Bingerville' && p.city !== 'Anyama') return p.city; var k = cityKey(p.city === 'Abidjan' ? p.commune : p.city), c = COMMUNES.find(function (x) { return cityKey(x) === k; }); return 'Abidjan · ' + (c || p.commune || '?'); }
+/* couverture du territoire : PDV visités depuis 30 jours. level : sans (aucun PDV), faible (moins de la moitié visités), bonne.
+   all : ajoute les villes et communes connues où BBL n'a aucun PDV, avec la structure BBL la plus proche */
+function mapCoverage(pdvs, visits, t, all) {
+  var seen = {}, Z = {}, ab = 'Abidjan · '; pdvs = pdvs.filter(function (p) { return !p.dupOf; }); visits.forEach(function (v) { if (!v.open && v.status !== 'contestée' && v.ts >= t - 30 * DAY) seen[v.pdv] = 1; });
+  var get = function (n, city) { return Z[n] || (Z[n] = { name: n, city: city, region: n.indexOf(ab) === 0 ? 'Abidjan' : regionOf(city), ll: n.indexOf(ab) === 0 ? COMMUNE_GPS[n.slice(ab.length)] || null : CITY_GPS[city] || null, pdvs: 0, visited: 0, actifs: 0, ids: [] }); };
+  if (all) { COMMUNES.forEach(function (c) { get(ab + c, 'Abidjan'); }); Object.keys(CITY_GPS).forEach(function (c) { if (REGIONS[c] !== 'Abidjan') get(c, c); }); }
+  pdvs.forEach(function (p) { var z = get(zoneOf(p), p.city); z.pdvs++; z.ids.push(p.id); if (seen[p.id]) z.visited++; if (isActive(p)) z.actifs++; if (!z.ll && p.lat != null && !p.demoPos) z.ll = [p.lat, p.lng]; });
+  var O = S.orgs.filter(function (o) { return o.type !== 'BBL' && CITY_GPS[o.city]; });
+  return Object.keys(Z).map(function (k) { var z = Z[k]; if (!z.ll && z.region === 'Abidjan') z.ll = CITY_GPS.Abidjan; z.rate = z.pdvs ? roOf(z.visited, z.pdvs) : null; z.level = !z.pdvs ? 'sans' : z.rate < 50 ? 'faible' : 'bonne';
+    if (z.level === 'sans' && z.ll) O.forEach(function (o) { var g = CITY_GPS[o.city], km = Math.round(haversine(z.ll[0], z.ll[1], g[0], g[1]) / 1000); if (!z.near || km < z.near.km) z.near = { org: o.id, city: o.city, km: km }; }); return z; })
+    .sort(function (x, y) { var r = { sans: 0, faible: 1, bonne: 2 }; return r[x.level] - r[y.level] || (x.level === 'sans' ? (x.near ? x.near.km : 1e9) - (y.near ? y.near.km : 1e9) : x.rate - y.rate || y.pdvs - x.pdvs); });
+}
+/* développement du réseau : PDV enregistrés, mois par mois, par région puis par ville (doublons confirmés exclus) */
+function networkGrowth(pdvs, n, t) {
+  var M = [], ym = ymOf(t), i; for (i = n - 1; i >= 0; i--) M.push(ymAdd(ym, -i)); var a = ymRange(M[0])[0], R = {}, row = function (nm) { return { name: nm, start: 0, add: M.map(function () { return 0; }), total: 0 }; }, T = row('Total');
+  pdvs.forEach(function (p) { if (p.dupOf) return; var g = regionOf(p.city), r = R[g] || (R[g] = Object.assign(row(g), { C: {} })), c = r.C[p.city] || (r.C[p.city] = row(p.city)), k = p.created < a ? -1 : M.indexOf(ymOf(p.created)); [T, r, c].forEach(function (x) { x.total++; if (k < 0) x.start++; else x.add[k]++; }); });
+  var srt = function (x, y) { return y.total - x.total || x.name.localeCompare(y.name, 'fr'); };
+  return { months: M, total: T, regions: Object.keys(R).map(function (k) { var r = R[k]; r.cities = Object.keys(r.C).map(function (c) { return r.C[c]; }).sort(srt); delete r.C; return r; }).sort(srt) };
+}
 /* couverture terrain : par ville (par commune à Abidjan) ; insuffisante si moins de la moitié des PDV ont été visités dans la période */
 function pilotZones(R) {
   var Z = {}, vis = {}; R.V.forEach(function (v) { vis[v.pdv] = 1; });
-  R.pdvs.forEach(function (p) { var n = p.city === 'Abidjan' ? 'Abidjan · ' + (p.commune || '?') : p.city, z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
+  R.pdvs.forEach(function (p) { var n = zoneOf(p), z = Z[n] || (Z[n] = { name: n, region: regionOf(p.city), pdvs: 0, visited: 0, actifs: 0 }); z.pdvs++; if (vis[p.id]) z.visited++; if (isActive(p)) z.actifs++; });
   return Object.keys(Z).map(function (k) { var z = Z[k]; z.rate = roOf(z.visited, z.pdvs); z.low = z.rate < 50; return z; }).sort(function (x, y) { return x.rate - y.rate || y.pdvs - x.pdvs; });
 }
 /* acteurs d'un périmètre, par catégorie (groupes d'acteurs distincts) */
@@ -1618,7 +1656,7 @@ function dupPairs(only) {
   var B = {}, put = function (k, p) { (B[k] || (B[k] = [])).push(p); }, keys = function (p, around) { var t = normTel(p.phone), g = normName(p.gerant), n = normName(p.name).replace(/ /g, ''), L = []; if (t) L.push('t' + t); if (g) L.push('g' + g); if (n) L.push('n' + n); (p.phash || []).forEach(function (h) { L.push('h' + h); });
     if (p.lat != null && !p.demoPos) { var a = Math.floor(p.lat * 1000), b = Math.floor(p.lng * 1000); (around ? [-1, 0, 1] : [0]).forEach(function (i) { (around ? [-1, 0, 1] : [0]).forEach(function (j) { L.push('c' + (a + i) + '/' + (b + j)); }); }); } return L; };
   S.pdvs.forEach(function (p) { keys(p).forEach(function (k) { put(k, p); }); }); var seen = {}, out = [];
-  (only ? [only] : S.pdvs).forEach(function (x) { keys(x, true).forEach(function (k) { (B[k] || []).forEach(function (y) { if (x === y) return; var o = dupFirst(x, y), n = o === x ? y : x, id = n.id + '|' + o.id; if (seen[id]) return; seen[id] = 1;
+  (only ? [only] : S.pdvs).forEach(function (x) { keys(x, true).forEach(function (k) { (B[k] || []).forEach(function (y) { if (x.id === y.id) return; var o = dupFirst(x, y), n = o === x ? y : x, id = n.id + '|' + o.id; if (seen[id]) return; seen[id] = 1;
     var r = pdvPair(n, o), d = (n.dups || []).find(function (z) { return z.of === o.id; }); if (r || d) out.push({ n: n, o: o, score: r ? r.score : 0, d: r ? r.d : null, level: r ? r.level : null, why: r ? r.why : d.why, dec: d ? d.dec : null, info: d || null }); }); }); });
   S.pdvs.forEach(function (n) { (only ? [] : n.dups || []).forEach(function (d) { var o = pdv(d.of); if (o && !seen[n.id + '|' + o.id]) out.push({ n: n, o: o, score: 0, d: null, level: null, why: d.why, dec: d.dec, info: d }); }); }); // décidé, puis fiche modifiée
   return out.sort(function (a, b) { return b.score - a.score || b.n.created - a.n.created; });
@@ -2196,7 +2234,7 @@ function integrityCheck() {
   return issues;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
+if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPES: PDV_TYPES, gpsIssue: gpsIssue, zoneOf: zoneOf, mapCoverage: mapCoverage, networkGrowth: networkGrowth, dupPairs: dupPairs, fixedHolidays: fixedHolidays, regionOf: regionOf, pilotPeriod: pilotPeriod, pilotScope: pilotScope, pilotStats: pilotStats, pilotSales: pilotSales, pilotGoals: pilotGoals, pilotCompare: pilotCompare, pilotRank: pilotRank, pilotStock: pilotStock, pilotFinance: pilotFinance, pilotComm: pilotComm, seesComm: seesComm, convPrice: convPrice, goalSplitOf: goalSplitOf, goalPropose: goalPropose, goalBasis: goalBasis, shareInt: shareInt, cdiOf: cdiOf, pilotZones: pilotZones, pilotCats: pilotCats, pilotAlerts: pilotAlerts, ymOf: ymOf, ymAdd: ymAdd, goalMonths: goalMonths, goalOf: goalOf, goalCa: goalCa, tgtOf: tgtOf, caGoal: caGoal, goalReport: goalReport, goalSeries: goalSeries, goalKids: goalKids, roOf: roOf, roColor: roColor, wdCount: wdCount, runCommand: runCommand, setTxHook: setTxHook, viewParts: viewParts, viewRules: viewRules, ruleSrc: ruleSrc, applyDelta: applyDelta, seed: seed, blankState: blankState, migrate: migrate, viewFor: viewFor, bindState: bindState, integrityCheck: integrityCheck,
   getState: function () { return S; }, pdvMatch: pdvMatch, nameSim: nameSim, hamming16: hamming16, avail: avail, availRaw: availRaw, pdvDebts: pdvDebts, recouvPf: recouvPf, openDemands: openDemands, salesSum: salesSum, demandServable: demandServable, saleDue: saleDue, dueOf: dueOf, overdueOf: overdueOf, qOf: qOf, stockOf: stockOf, computeAlerts: computeAlerts, commSum: commSum, P: P, PK: PK, ENGINE_VERSION: ENGINE_VERSION,
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
