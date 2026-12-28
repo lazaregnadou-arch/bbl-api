@@ -91,13 +91,13 @@ test('défectueux : expertise puis destruction libère correctement la quarantai
   rejects(() => run('defDecide', { id: r.id, dec: 'destruction' }, MGR), /déjà été traitée/); ok();
 });
 
-test('versement : à confirmer par le manager, puis rapprochement FIFO ; double confirmation impossible', () => {
+test('versement : à confirmer par la gestionnaire, puis rapprochement FIFO ; double confirmation impossible', () => {
   const S = fresh(); const D3 = { role: 'distributeur', ref: 'd3' };
   const due0 = E.dueOf('d3'); assert.ok(due0 > 0);
   const r = run('versementDeclare', { amount: 100000, mode: 'Wave' }, D3);
   const v = S.versements[S.versements.length - 1]; assert.equal(v.status, 'à confirmer'); assert.equal(E.dueOf('d3'), due0);
-  run('versementConfirm', { id: v.id }, MGR); assert.equal(E.dueOf('d3'), due0 - 100000);
-  rejects(() => run('versementConfirm', { id: v.id }, MGR), /déjà traité/); void r; ok();
+  run('versementConfirm', { id: v.id }, { role: 'gest', ref: (S.users.find(u => u.role === 'GEST' && u.pf === S.orgs.find(o => o.id === v.org).pf) || {}).id }); assert.equal(E.dueOf('d3'), due0 - 100000);
+  rejects(() => run('versementConfirm', { id: v.id }, { role: 'gest', ref: (S.users.find(u => u.role === 'GEST' && u.pf === S.orgs.find(o => o.id === v.org).pf) || {}).id }), /déjà traité/); void r; ok();
 });
 
 test('commissions : validation puis règlement, justificatif obligatoire, pas de double paiement', () => {
@@ -163,7 +163,7 @@ test('test aléatoire : 1 500 opérations mélangées, tous profils — aucun st
       else if (r < .76) { const m = pick(S.moves.filter(x => x.status === 'litige')); if (m) run('litResolve', { id: m.id, how: rnd() < .5 ? 'perte' : 'retrouvé' }, MGR); }
       else if (r < .82) { const o = pick(orgs); run('defDeclare', { loc: 'org:' + o, sku: pick(skus), packs: 1 + Math.floor(rnd() * 3), motif: 'Autre motif', photo: true }, actorOf('org:' + o)); }
       else if (r < .87) { const d = pick(S.defects.filter(x => ['en quarantaine', 'expertise'].includes(x.status))); if (d) run('defDecide', { id: d.id, dec: pick(['retour', 'remplacement', 'expertise', 'regul', 'destruction']), avoir: rnd() < .5 }, MGR); }
-      else if (r < .92) { const o = pick(orgs); run('versementDeclare', { amount: 1000 * (1 + Math.floor(rnd() * 400)) }, actorOf('org:' + o)); const v = S.versements[S.versements.length - 1]; if (v.status === 'à confirmer' && rnd() < .8) run('versementConfirm', { id: v.id }, MGR); }
+      else if (r < .92) { const o = pick(orgs); run('versementDeclare', { amount: 1000 * (1 + Math.floor(rnd() * 400)) }, actorOf('org:' + o)); const v = S.versements[S.versements.length - 1]; if (v.status === 'à confirmer' && rnd() < .8) run('versementConfirm', { id: v.id }, { role: 'gest', ref: (S.users.find(u => u.role === 'GEST' && u.pf === S.orgs.find(o => o.id === v.org).pf) || {}).id }); }
       else if (r < .95) { const o = pick(orgs); const sku = pick(skus); run('mvRequest', { from: 'org:' + o, type: E.T.ADJ, lines: [{ sku, counted: Math.max(0, (S.stock['org:' + o][sku] || 0) - 24) }], note: 'inv' }, actorOf('org:' + o)); }
       else { const m = pick(S.moves.filter(x => x.status === 'en attente')); if (m && !m.from.startsWith('ext') && m.from !== 'dir') run('mvCancel', { id: m.id }, actorOf(m.from)); }
       ok++;

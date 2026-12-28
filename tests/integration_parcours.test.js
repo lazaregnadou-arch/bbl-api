@@ -54,7 +54,7 @@ const SKU = 'BBL-JUS-GIC-330';
 const ctx = {};
 
 test('chaîne métier complète à travers l’API, chaque étape par le bon profil', async () => {
-  const dcm = await new Client().login('admin'), d2 = await new Client().login('gbeke'), d1 = await new Client().login('adjame');
+  const dcm = await new Client().login('admin'), d2 = await new Client().login('gbeke'), d1 = await new Client().login('adjame'), gst = await new Client().login('gest.interieur');
 
   // 1. approvisionnement Dépôt BBL → Gbêkê Distribution : demande et approbation par le DCM (remise directe : débit à la confirmation du destinataire)
   const req = await dcm.must('mvRequest', { from: 'dir', to: 'org:d2', lines: [{ sku: SKU, units: 240 }] });
@@ -73,13 +73,14 @@ test('chaîne métier complète à travers l’API, chaque étape par le bon pro
   assert.equal(sm.sales.find(s => s.id === sale.id).deliv, 'livrée'); assert.equal(mv.status, 'clôturé');
   assert.equal(sm.stock['org:d2'][SKU], s2.stock['org:d2'][SKU] - 2 * sm.products.find(p => p.sku === SKU).upp);
 
-  // 4. le distributeur reverse toute sa dette, le DCM confirme la réception des fonds
+  // 4. le distributeur reverse toute sa dette, la gestionnaire confirme la réception des fonds
   const due = (await d2.state()).sales.filter(s => s.seller === 'org:d2' && s.status !== 'soldée').reduce((a, s) => a + s.amount - s.reversed, 0);
   assert.ok(due > 0);
   await d2.must('versementDeclare', { amount: due, mode: 'Virement', docRef: 'INTEG-1' });
   sm = await dcm.state(); const v = sm.versements.find(x => x.org === 'd2' && x.status === 'à confirmer' && x.amount === due);
   await d2.refused('versementConfirm', { id: v.id }, /autoris/); // le distributeur ne confirme pas ses propres fonds
-  await dcm.must('versementConfirm', { id: v.id });
+  await dcm.refused('versementConfirm', { id: v.id }, /autoris/); // ni le DCM
+  await gst.must('versementConfirm', { id: v.id });
 
   // 5. vente soldée → commission acquise → validée → réglée avec justificatif
   sm = await dcm.state(); const s = sm.sales.find(x => x.id === sale.id); assert.equal(s.status, 'soldée');
@@ -106,7 +107,7 @@ test('PostgreSQL : vues d’analyse et journal des commandes reflètent la chaî
   assert.ok(com, 'commission visible dans v_commissions'); assert.equal(com.beneficiaire, 'd2');
   const rows = db.prepare('SELECT login, cmd, ok, error FROM commands ORDER BY id').all();
   const done = rows.filter(r => r.ok).map(r => r.login + ':' + r.cmd);
-  for (const x of ['admin:mvRequest', 'gbeke:mvReceive', 'gbeke:sale', 'gbeke:versementDeclare', 'admin:versementConfirm', 'admin:commValidate', 'admin:commPay']) assert.ok(done.includes(x), 'journal : ' + x);
+  for (const x of ['admin:mvRequest', 'gbeke:mvReceive', 'gbeke:sale', 'gbeke:versementDeclare', 'gest.interieur:versementConfirm', 'admin:commValidate', 'admin:commPay']) assert.ok(done.includes(x), 'journal : ' + x);
   const ko = rows.filter(r => r.login === 'adjame' && r.cmd === 'mvReceive');
   assert.ok(ko.length >= 1 && ko.every(r => !r.ok && /destinataire/.test(r.error)), 'la commande refusée est journalisée comme refusée, avec le motif');
   assert.ok(rows.some(r => r.login === 'gbeke' && r.cmd === 'mvApprove' && !r.ok), 'tentative d’approbation par le distributeur tracée');
