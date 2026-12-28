@@ -62,6 +62,10 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [4, () => { const g = pick(['g1', 'g2']); H.run('mvRequest', { type: 'Approvisionnement', to: 'gst:' + g, lines: [{ sku: pick(skus), units: 24 * 5 }] }, { role: 'gest', ref: g }); }],
     [8, () => { const g = pick(['g1', 'g2']); const o = pick(orgs); H.run('mvRequest', { from: 'gst:' + g, to: 'org:' + o, lines: [{ sku: pick(skus), units: 24 }] }, { role: 'gest', ref: g }); }],
     [12, () => { const o = pick(orgs); const p = pick(S().pdvs.filter(x => x.org === o)); H.run('sale', { pdv: p.id, lines: [{ sku: pick(skus), packs: 1 + Math.floor(rnd() * 6), price: 9000 }] }, orgActor(o)); }],
+    [6, () => { const c = pick(coms()), a = { role: 'commercial', ref: c }, p = pick(S().pdvs.filter(x => x.com === c)); if (p) H.run('visitFinish', { pdv: p.id, photo: true, result: 'Vente réalisée', mode: 'direct', lines: [{ sku: pick(skus), packs: 1, price: 9000 }], encaisse: 0, vis: { has: 'non', deployed: 'non' } }, a); }],
+    [4, () => { const o = pick(orgs), p = pick(S().pdvs.filter(x => x.org === o)); H.run('sale', { pdv: p.id, lines: [{ sku: pick(skus), packs: 1, price: 9000 }], encaisse: 0 }, orgActor(o)); }],
+    [8, () => { E.bindState(S()); const d = pick(E.pdvDebts(x => true).filter(x => x.open)); if (d) H.run('recouvDeclare', { pdv: d.pdv, seller: d.seller, amount: 1000, mode: 'Espèces' }, { role: 'commercial', ref: S().pdvs.find(p => p.id === d.pdv).com }); }],
+    [6, () => { const r = pick(S().recouv.filter(x => x.status === 'à confirmer')); if (r) { const g = { role: 'gest', ref: pick(gests()) }; rnd() < .8 ? H.run('recouvConfirm', { id: r.id }, g) : H.run('recouvReject', { id: r.id, reason: 'test' }, g); } }],
     [3, () => { const m = pick(S().moves.filter(x => x.direct && x.status === 'clôturé')); if (m) H.run('saleCancel', { id: m.sale, reason: 'Erreur' }, { role: 'manager', ref: 'mgr1' }); }],
     [12, () => { const m = pick(S().moves.filter(x => x.status === 'en attente')); if (m) { const ap = m.from.startsWith('gst:') ? { role: 'gest', ref: m.from.slice(4) } : MGR; rnd() < .8 ? H.run('mvApprove', { id: m.id }, ap) : H.run('mvRefuse', { id: m.id, reason: 'test' }, ap); } }],
     [10, () => { const m = pick(S().moves.filter(x => x.hand && x.status === 'approuvé')); if (m) rnd() < .8 ? H.run('mvReceive', { id: m.id }, actorOf(m.to)) : rnd() < .5 ? H.run('mvDecline', { id: m.id, reason: 'test' }, actorOf(m.to)) : H.run('mvCancel', { id: m.id }, actorOf(m.from)); }],
@@ -81,7 +85,9 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [2, () => { H.run('ficheUpdate', { id: pick(['d1', 'd2', 'com1', 'g1']), zone: 'Zone ' + Math.floor(rnd() * 5), phone: '0102' + Math.floor(rnd() * 1e6) }, MGR); }],
     [2, () => { H.run('paramsSave', { lowPacks: 5 + Math.floor(rnd() * 20), retardDays: 10, wowDrop: 20, momDrop: 10, gpsMaxDist: 100, versementValidation: true }, MGR); }],
     [2, () => { H.run('goalSet', { id: pick(['d1', 'com1', 'p1']), months: [E.ymOf()], visites: 1 + Math.floor(rnd() * 200), nouveaux: 3, qty: { 'BBL-TRB': Math.floor(rnd() * 90) } }, MGR); }],
-    [2, () => { H.run('goalSet', { id: pick(['ci1', 'ci3']), months: [E.ymOf()], visites: 1 + Math.floor(rnd() * 90) }, MGR); }],
+    [2, () => { const o = pick(['d1', 'p1']), m = E.ymOf(); if (E.goalOf(o, m)) H.run('goalSplit', { org: o, months: [m], rows: E.goalPropose(o, m, pick(['egal', 'ventes', 'pdv'])) }, MGR); }],
+    [2, () => { const cv = 9000 + 100 * Math.floor(rnd() * 9); H.run('pricesSet', { org: pick(orgs), rows: [{ sku: 'BBL-TRB', cess: 6000 + 100 * Math.floor(rnd() * 9), conv: cv }] }, MGR); }],
+    [2, () => { const p = pick(S().pdvs.filter(x => x.org === 'd1')); H.run('pdvAssign', { cdi: pick(['ci1', 'ci2', null]), pdvs: [p.id] }, { role: 'distributeur', ref: 'd1' }); }],
     [2, () => { H.run('targetsSet', { id: pick(['d1', 'com1', 'p1']), volume: 100 + Math.floor(rnd() * 500) }, MGR); }],
     [5, () => { const com = pick(['com1', 'com2']); const p = pick(S().pdvs.filter(x => x.com === com)); if (!p) return; const t0 = Date.now() - Math.floor(rnd() * 3e6), vid = 'VIS-R' + String(++vn).padStart(7, '0');
       H.run('visitStart', { vid, pdv: p.id, startTs: t0 }, { role: 'commercial', ref: com });

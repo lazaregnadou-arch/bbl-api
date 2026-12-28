@@ -19,7 +19,7 @@ test.before(async () => { execFileSync(process.execPath, [path.join(ROOT, 'src/s
   fs.readFileSync(path.join(DATA, 'IDENTIFIANTS_INITIAUX.txt'), 'utf8').split('\n').forEach(l => { const m = /^(\w+)\s+(\S+)\s+(\S+-\S+-\S+)/.exec(l); if (m) PW[m[2]] = m[3]; }); await start(); });
 test.after(async () => { await stop(); PG.dropSchema(SCHEMA); fs.rmSync(DATA, { recursive: true, force: true }); });
 
-test('visite à moitié payée → recouvrement → redémarrage → confirmation du DCM', async () => {
+test('visite à moitié payée → recouvrement → redémarrage → confirmation de la gestionnaire', async () => {
   const k = await client('koffi'), dcm = await client('admin'); let st = await k.state(); const sku = st.products.find(p => !p.alc);
   const p = st.pdvs.find(x => x.com === 'com1' && ((st.stock['org:' + x.org] || {})[sku.sku] || 0) >= 20 * sku.upp); assert.ok(p, 'PDV avec stock');
   const v = await k.cmd('visitFinish', { pdv: p.id, photoHash: 'h-rec', photo: true, photoData: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', result: 'Vente réalisée', lines: [{ sku: sku.sku, packs: 2 }], encaisse: sku.pv, vis: { has: 'non', deployed: 'non' } });
@@ -29,7 +29,9 @@ test('visite à moitié payée → recouvrement → redémarrage → confirmatio
   assert.equal((await k.cmd('recouvDeclare', Object.assign({}, pay, { opId: 'OP-REC-2' }))).status, 400, 'plus rien à recouvrer');
   await stop(); await start(); const k2 = await client('koffi'), dcm2 = await client('admin'); void dcm;
   st = await k2.state(); assert.equal(st.recouv.length, 1); const s = st.sales.find(x => x.id === st.recouv[0].alloc[0].sale); assert.deepEqual([s.paid, s.wait], [sku.pv, sku.pv]);
-  assert.notEqual((await k2.cmd('recouvConfirm', { id: st.recouv[0].id })).status, 200, 'réservé au DCM');
-  assert.equal((await dcm2.cmd('recouvConfirm', { id: st.recouv[0].id })).status, 200);
+  assert.notEqual((await k2.cmd('recouvConfirm', { id: st.recouv[0].id })).status, 200, 'réservé à la gestionnaire');
+  const rid = st.recouv[0].id; assert.notEqual((await dcm2.cmd('recouvConfirm', { id: rid })).status, 200, 'le DCM consulte seulement'); assert.equal((await dcm2.state()).recouv.length, 1);
+  const g1 = await client('gest.abidjan'), g2 = await client('gest.interieur'), m = async g => (await g.state()).recouv.filter(r => r.mine).length, n1 = await m(g1), n2 = await m(g2); assert.equal(n1 + n2, 1, 'une seule gestionnaire concernée');
+  assert.notEqual((await (n1 ? g2 : g1).cmd('recouvConfirm', { id: rid })).status, 200, 'autre gestionnaire refusée'); assert.equal((await (n1 ? g1 : g2).cmd('recouvConfirm', { id: rid })).status, 200);
   await stop(); await start(); st = await (await client('admin')).state(); E.bindState(st); const f = st.sales.find(x => x.id === s.id); assert.deepEqual([f.paid, f.wait, E.pdvDebts().length], [2 * sku.pv, 0, 0]); assert.deepEqual(E.integrityCheck(), []);
 });

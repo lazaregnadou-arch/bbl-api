@@ -91,6 +91,7 @@ function createSync(store, E, opts) {
       if (up.length || del.length) out.colls[c] = { up, del }; // rien de visible pour ce profil : rien à envoyer
     }
     for (const k of keys) whole.add(k);
+    if (R && whole.has('contracts') && !R.pass) whole.add('products'); // une structure reçoit le catalogue à ses propres prix de cession (contrat)
     if (R && !R.pass && [...whole].some(k => SMALL.has(k))) for (const k of SMALL) if (!R.colls[k] && k in light) whole.add(k);
     for (const k of whole) {
       const src = R ? light : st;
