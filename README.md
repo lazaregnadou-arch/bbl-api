@@ -37,6 +37,12 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 (`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : réservé à la gestionnaire de rattachement de la personne qui a encaissé (`recouvPf`), le DCM consulte.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
 
+## Catalogues de prix
+Un catalogue par structure, dans son contrat : `prices` et `pvs` (prix d'achat et de vente d'origine), puis `avenants` et `convs` (modifications datées, jamais effacées).
+Seul le DCM écrit : `pricesSet`, `pricesCancel` (prix programmés), `productUpdate` (prix de base : modèle et ventes directes BBL, sans effet sur les catalogues existants).
+Lecture : `priceCatalog`, `priceNext`, `priceLog`. Marge = vente − achat, en % du prix d'achat. Chaque ligne de vente garde `price`, `conv` et `cost`.
+Prix d'achat et marges ne sont envoyés qu'au DCM, au DG, au DAF, au gestionnaire senior et à la structure concernée.
+
 ## Positions GPS et cartes
 Le téléphone affine sa position (jusqu'à 20 s) et garde le relevé le plus précis. `visitGps` la transmet pendant la visite ; les écrans avec une carte
 se synchronisent toutes les 5 s (`BBL_MAP_SYNC_SECONDS`, bbl-app). Position d'un PDV : relevé à 50 m ou mieux, remplacé seulement par un relevé plus précis
