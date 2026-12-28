@@ -633,7 +633,7 @@ async function api(req, res, route, url) {
   if (route === 'pdv-match' && req.method === 'POST') {
     if (user.role !== 'commercial') { denied(user, 'pdv-match', ip, 'réservé au commercial BBL'); return err(req, res, 403, 'Réservé au commercial BBL.'); }
     const b = await readBody(req, 10e3); await settled(); E.bindState(STATE);
-    const matches = E.pdvMatch({ name: String(b.name || '').slice(0, 80), tel: String(b.tel || '').slice(0, 30), lat: b.lat, lng: b.lng, phash: String(b.phash || '').slice(0, 16) })
+    const matches = E.pdvMatch({ name: String(b.name || '').slice(0, 80), tel: String(b.tel || '').slice(0, 30), gerant: String(b.gerant || '').slice(0, 80), lat: b.lat, lng: b.lng, phash: String(b.phash || '').slice(0, 16) })
       .map(c => c.com === user.ref ? { id: c.id, code: c.code, name: c.name, commune: c.commune, d: c.d, level: c.level, reasons: c.reasons, mine: true }
         : { id: null, code: c.code, name: c.name, commune: c.commune, d: c.d, level: c.level, reasons: c.reasons, mine: false });
     return send(req, res, 200, { matches });
