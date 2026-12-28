@@ -73,7 +73,7 @@ test('10-11 Gestionnaire A : finances de son portefeuille en lecture, toute opé
   const a = await as('gest.abidjan'); const st = (await a.req('state')).body.state; const v0 = st.v;
   assert.ok(st.versements.length > 0, 'encaissements visibles'); assert.equal(st.comm.length + st.payments.length, 0, 'aucune commission pour un gestionnaire simple');
   const pf = await a.req('portfolios/PF1'), cs = await a.req('export/portefeuille-PF1.csv'); assert.ok(!/comm(Due|Paid)/.test(pf.text) && !/ommission/.test(cs.text)); assert.ok(!/"cost"/.test(JSON.stringify(st)));
-  for (const [cmd, p] of [['versementConfirm', { id: st.versements[0].id }], ['versementReject', { id: st.versements[0].id, reason: 'x' }], ['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['contractUpdate', { ctr: st.contracts[0].id }],
+  for (const [cmd, p] of [['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['contractUpdate', { ctr: st.contracts[0].id }],
     ['litResolve', { id: st.moves[0].id, how: 'perte' }], ['sale', { pdv: st.pdvs[0].id, lines: [] }], ['pfAssignGest', { user: 'g1', pf: 'PF2' }], ['staffCreate', { kind: 'GSEN', name: 'Moi' }]]) {
     const r = await a.cmd(cmd, p); assert.equal(r.status, 400, cmd); assert.match(r.body.error, /non autorisée/, cmd); }
   // depuis le 12/12/2026 elle gère son stock, mais seulement le sien : annuler ou valider le mouvement d'un autre reste refusé
@@ -135,7 +135,8 @@ test('refus par défaut : aucune commande métier exécutable par un gestionnair
   // exception décidée le 12/12/2026 : la gestionnaire gère son propre stock (elle approvisionne son portefeuille) — liste fermée, rien d'autre
   const STOCK = ['mvRequest', 'mvApprove', 'mvRefuse', 'mvShip', 'mvReceive', 'mvDecline', 'mvCancel'];
   // depuis le 28/12/2026, la gestionnaire (pas la senior) confirme aussi les recouvrements dont elle reçoit les fonds
-  const REC = ['recouvConfirm', 'recouvReject'];
+  // et les reversements des structures de son portefeuille
+  const REC = ['recouvConfirm', 'recouvReject', 'versementConfirm', 'versementReject'];
   // suivi des alertes business dont ils sont responsables : étape et commentaire seulement, aucune donnée de gestion modifiée
   const ALR = ['bizAct'];
   assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gest).filter(c => c !== 'notifRead').sort(), STOCK.concat(REC, ALR).sort());

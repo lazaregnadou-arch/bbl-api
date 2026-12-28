@@ -12,6 +12,7 @@ const run = (c, p, a) => E.runCommand(c, p, a);
 const rejects = (fn, re) => assert.throws(fn, e => e.biz && (!re || re.test(e.message)));
 const ok = () => assert.deepEqual(E.integrityCheck(), []);
 const SKU = 'BBL-NRG-250';
+const GD = { role: 'gest', ref: 'g1' }; // gestionnaire de d1
 const D1 = { role: 'distributeur', ref: 'd1' };
 
 /* vend `packs` packs de SKU au prix `price` depuis d1 vers un de ses PDV ; rend la vente et ses commissions */
@@ -25,7 +26,7 @@ function sell(S, packs, price) {
 function payAll(S) {
   run('versementDeclare', { amount: E.dueOf('d1'), mode: 'Virement' }, D1);
   const v = S.versements.filter(x => x.org === 'd1' && x.status === 'à confirmer').pop();
-  run('versementConfirm', { id: v.id }, MGR); return v;
+  run('versementConfirm', { id: v.id }, GD); return v;
 }
 
 test('prix d’une structure : cession et conventionnel datés, historisés, jamais rétroactifs', () => {
@@ -73,22 +74,22 @@ test('une commission réglée n’est jamais réécrite : l’annulation passe p
   assert.equal(reg.length, 1); assert.equal(reg[0].amount, -paid); assert.equal(reg[0].state, 'acquise');
 });
 
-test('versement : confirmé par le DCM seulement, rejet motivé, affectation aux ventes les plus anciennes', () => {
+test('versement : confirmé par la gestionnaire de rattachement seulement, rejet motivé, affectation aux ventes les plus anciennes', () => {
   const S = fresh();
   rejects(() => run('versementDeclare', { amount: 0 }, D1), /Montant obligatoire/);
   run('versementDeclare', { amount: 5000 }, D1);
   const v = S.versements.filter(x => x.org === 'd1').pop();
   assert.equal(v.status, 'à confirmer'); assert.equal(v.alloc.length, 0, 'rien n’est affecté avant confirmation');
-  rejects(() => run('versementConfirm', { id: v.id }, D1), /non autorisée/);
-  rejects(() => run('versementReject', { id: v.id, reason: '' }, MGR), /Motif obligatoire/);
+  for (const a of [D1, MGR, { role: 'gsenior', ref: 'gs1' }, { role: 'daf', ref: 'daf1' }]) rejects(() => run('versementConfirm', { id: v.id }, a), /non autorisée/); rejects(() => run('versementConfirm', { id: v.id }, { role: 'gest', ref: 'g2' }), /gestionnaire de rattachement/);
+  rejects(() => run('versementReject', { id: v.id, reason: '' }, GD), /Motif obligatoire/);
   const oldest = S.sales.filter(x => x.seller === 'org:d1' && x.status !== 'soldée').sort((a, b) => a.ts - b.ts)[0];
   const before = oldest.reversed;
-  run('versementConfirm', { id: v.id }, MGR);
+  run('versementConfirm', { id: v.id }, GD);
   assert.equal(v.alloc[0].sale, oldest.id, 'FIFO : la plus ancienne vente non soldée d’abord');
   assert.equal(oldest.reversed, before + Math.min(5000, oldest.amount - before));
-  rejects(() => run('versementConfirm', { id: v.id }, MGR), /déjà traité/);
+  rejects(() => run('versementConfirm', { id: v.id }, GD), /déjà traité/);
   run('versementDeclare', { amount: 7000 }, D1); const v2 = S.versements.filter(x => x.org === 'd1').pop();
-  run('versementReject', { id: v2.id, reason: 'Fonds non reçus' }, MGR); assert.equal(v2.status, 'rejeté'); ok();
+  run('versementReject', { id: v2.id, reason: 'Fonds non reçus' }, GD); assert.equal(v2.status, 'rejeté'); ok();
 });
 
 test('créance échue : une vente non soldée au-delà de retardDays (10 j par défaut)', () => {

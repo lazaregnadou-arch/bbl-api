@@ -34,8 +34,12 @@ Restauration, serveur arrêté : `node src/server.js --restaurer-complet <fichie
 
 ## Recouvrement auprès des PDV (schéma 75)
 Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en attente (`wait`) ; reste dû = `amount − paid`. Un recouvrement
-(`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : réservé à la gestionnaire de rattachement de la personne qui a encaissé (`recouvPf`), le DCM consulte.
-Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes. Sans effet sur ce que la structure doit reverser à BBL (`reversed`).
+(`recouvDeclare` : commercial du PDV ou structure vendeuse) solde les ventes les plus anciennes et n'est acquis qu'après `recouvConfirm` : le DCM consulte. Deux circuits (`via`, schéma 80) :
+- `gest` : encaissé par un commercial BBL ou par la structure elle-même, l'argent est remis à la gestionnaire de rattachement (`recouvPf`). Sa confirmation crédite son CA recouvré et, pour une vente de structure, crée le reversement correspondant (`versements.rec`) : la structure ne doit plus cette somme.
+- `org` : encaissé par un commercial de la structure. La structure confirme (crédit sur son compte), puis reverse à sa gestionnaire (`versementDeclare`), qui valide (`versementConfirm`, gestionnaire de rattachement seulement) et est créditée.
+
+`gestRecouv` et `orgRecouv` : CA recouvré (jamais compté deux fois). `recouvRest` : pour chaque recouvrement, montant reversé et reste à reverser. Un reversement solde d'abord les recouvrements confirmés par la structure (`alloc[].rev`, `versements.recs`), puis les ventes déjà encaissées, puis les plus anciennes. Une référence unique par opération ; seul un même `opId` (renvoi réseau) est ignoré, jamais un même montant.
+Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes.
 
 ## Catalogues de prix
 Un catalogue par structure, dans son contrat : `prices` et `pvs` (prix d'achat et de vente d'origine), puis `avenants` et `convs` (modifications datées, jamais effacées).
