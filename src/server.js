@@ -384,7 +384,7 @@ function refLabel(role, ref) { E.bindState(STATE); const S = STATE; const z = x 
   return o.name + z(o) + ' · commercial BBL : ' + (c ? c.name : '⚠ aucun') + ' · gestionnaire : ' + (gs.length ? gs.join(', ') : '⚠ aucun') + (pf ? ' (' + pf.name + ')' : ''); }
 /* fiche de chaque compte, pour la fiche détaillée du DCM (consultation et modification) */
 function ficheOf(role, ref) { const S = STATE; const u = S.users.find(x => x.id === ref); if (u) return { kind: 'user', id: u.id, name: u.name, zone: u.zone || '', phone: u.phone || '', city: u.city || '', pf: u.pf || null, status: u.status || 'actif' };
-  const o = S.orgs.find(x => x.id === ref); if (o) return { kind: 'org', id: o.id, name: o.name, zone: o.zone || '', phone: o.phone || '', city: o.city || '', com: o.com || null, pf: o.pf || null, partner: o.partner || null, type: o.type };
+  const o = S.orgs.find(x => x.id === ref); if (o) return { kind: 'org', id: o.id, name: o.name, zone: o.zone || '', phone: o.phone || '', city: o.city || '', com: o.com || null, pf: o.pf || null, type: o.type };
   const p = S.pdvs.find(x => x.id === ref); if (p) return { kind: 'pdv', id: p.id, name: p.name, city: p.city, phone: p.phone, code: p.code }; return null; }
 function refExists(role, ref) { const S = STATE; if (role === 'manager') return S.users.some(u => u.id === ref && u.role === 'MGR');
   if (STAFF_ROLE[role]) return S.users.some(u => u.id === ref && u.role === STAFF_ROLE[role]); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI');
@@ -406,23 +406,48 @@ function portfolioApi(req, res, user, rest, ip) {
   if (req.method !== 'GET') { denied(user, 'portfolios/' + rest + ' (' + req.method + ')', ip, 'lecture seule'); return err(req, res, 405, 'Consultation uniquement.'); }
   if (rest === '') {
     if (!['manager', 'dg', 'gsenior', 'gest'].includes(user.role)) { denied(user, 'portfolios', ip, 'profil sans portefeuille'); return err(req, res, 403, 'Accès non autorisé.'); }
-    const list = (STATE.portfolios || []).filter(p => E.portfolioAllowed(a, p.id)).map(p => { const s = E.portfolioSummary(p.id); return { id: p.id, name: p.name, gest: s.gest, orgs: s.orgs.length, totals: s.totals }; });
+    const list = (STATE.portfolios || []).filter(p => E.portfolioAllowed(a, p.id)).map(p => { const s = E.portfolioSummary(p.id, !E.seesComm(a.role)); return { id: p.id, name: p.name, gest: s.gest, orgs: s.orgs.length, totals: s.totals }; });
     return send(req, res, 200, { portfolios: list, national: E.nationalAllowed(a) ? E.portfolioSummary(null).totals : null });
   }
   if (!E.portfolioAllowed(a, rest)) { denied(user, 'portfolios/' + rest, ip, 'portefeuille hors périmètre'); return err(req, res, 403, 'Portefeuille hors de votre périmètre.'); }
-  return send(req, res, 200, { portfolio: E.portfolioSummary(rest) });
+  return send(req, res, 200, { portfolio: E.portfolioSummary(rest, !E.seesComm(a.role)) });
 }
 const csvCell = c => { let v = c == null ? '' : String(c); if (/^[=+\-@]/.test(v) && isNaN(Number(v))) v = "'" + v; return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 function exportApi(req, res, user, rest, ip) {
   E.bindState(STATE); const a = actorOf(user); let sum, fname;
   if (rest === 'national.csv') { if (!E.nationalAllowed(a)) { denied(user, 'export/' + rest, ip, 'export national non autorisé'); return err(req, res, 403, 'Export national non autorisé pour votre profil.'); } sum = E.portfolioSummary(null); fname = 'national'; }
-  else { const m = /^portefeuille-([A-Za-z0-9_-]{1,20})\.csv$/.exec(rest); if (!m || !E.portfolioAllowed(a, m[1])) { denied(user, 'export/' + rest, ip, 'portefeuille hors périmètre'); return err(req, res, 403, 'Export hors de votre périmètre.'); } sum = E.portfolioSummary(m[1]); fname = 'portefeuille_' + m[1]; }
+  else { const m = /^portefeuille-([A-Za-z0-9_-]{1,20})\.csv$/.exec(rest); if (!m || !E.portfolioAllowed(a, m[1])) { denied(user, 'export/' + rest, ip, 'portefeuille hors périmètre'); return err(req, res, 403, 'Export hors de votre périmètre.'); } sum = E.portfolioSummary(m[1], !E.seesComm(a.role)); fname = 'portefeuille_' + m[1]; }
   const pfName = id => ((STATE.portfolios || []).find(p => p.id === id) || {}).name || 'non attribué';
-  const rows = [['Structure', 'Type', 'Ville', 'Portefeuille', 'Commercial BBL', 'PDV', 'CA 30 j (F)', 'Packs 30 j', 'Encaissements 30 j (F)', 'Reste à reverser (F)', 'Dont échu (F)', 'Commissions non réglées (F)', 'Commissions réglées (F)', 'Stock (packs)']]
-    .concat(sum.orgs.map(o => [o.name, o.type, o.city, pfName(o.pf), o.com, o.pdvs, o.ca30, o.packs30, o.enc30, o.due, o.overdue, o.commDue, o.commPaid, o.stockPacks]))
-    .concat([['TOTAL ' + sum.name, '', '', '', '', sum.totals.pdvs, sum.totals.ca30, sum.totals.packs30, sum.totals.enc30, sum.totals.due, sum.totals.overdue, sum.totals.commDue, sum.totals.commPaid, sum.totals.stockPacks]]);
+  const comm = E.seesComm(a.role), cm = (x, y) => comm ? [x, y] : [];
+  const rows = [['Structure', 'Type', 'Ville', 'Portefeuille', 'Commercial BBL', 'PDV', 'CA 30 j (F)', 'Packs 30 j', 'Encaissements 30 j (F)', 'Reste à reverser (F)', 'Dont échu (F)', ...cm('Commissions non réglées (F)', 'Commissions réglées (F)'), 'Stock (packs)']]
+    .concat(sum.orgs.map(o => [o.name, o.type, o.city, pfName(o.pf), o.com, o.pdvs, o.ca30, o.packs30, o.enc30, o.due, o.overdue, ...cm(o.commDue, o.commPaid), o.stockPacks]))
+    .concat([['TOTAL ' + sum.name, '', '', '', '', sum.totals.pdvs, sum.totals.ca30, sum.totals.packs30, sum.totals.enc30, sum.totals.due, sum.totals.overdue, ...cm(sum.totals.commDue, sum.totals.commPaid), sum.totals.stockPacks]]);
   log('Export', fname, 'par', user.login);
   return send(req, res, 200, '\uFEFF' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="BBL_' + fname + '_' + new Date().toISOString().slice(0, 10) + '.csv"' });
+}
+
+/* ---------- Équipe commerciale d'une structure : le partenaire ou le distributeur gère lui-même les comptes de ses commerciaux ----------
+   Uniquement des comptes « cdi » dont la fiche appartient à sa structure (lue dans la session, jamais dans la requête). */
+const teamList = async org => { const T = STATE.users.filter(u => u.role === 'CDI' && u.org === org).map(u => u.id); return (await db.all("SELECT login, ref, active, last_login FROM users WHERE role='cdi'")).filter(a => T.includes(a.ref)).map(a => ({ ref: a.ref, login: a.login, active: !!a.active, lastLogin: a.last_login })); };
+/* compte ouvert ou fermé selon la fiche du commercial ; à la fermeture, ses sessions s'arrêtent tout de suite */
+async function syncTeamAccount(user, ref, ip) { const on = (STATE.users.find(u => u.id === ref) || {}).status !== 'inactif';
+  for (const t of await db.all("SELECT id, login, active FROM users WHERE role='cdi' AND ref=$1", [ref])) { if (!!t.active === on) continue; await db.q('UPDATE users SET active=$1 WHERE id=$2', [on, t.id]);
+    if (!on) { await db.q('DELETE FROM sessions WHERE user_id=$1', [t.id]); await revokeDevices(t.id, 'compte désactivé'); } await habLog(user, 'Compte ' + t.login + (on ? ' réactivé' : ' désactivé (sessions fermées)') + ' par sa structure', ip); } }
+/* un compte fermé par le DCM (fiche encore active) ne peut pas être rouvert par la structure en désactivant puis réactivant la fiche */
+async function teamGuard(ref) { if ((STATE.users.find(u => u.id === ref) || {}).status !== 'inactif' && (await db.all("SELECT 1 FROM users WHERE role='cdi' AND ref=$1 AND NOT active", [ref])).length) throw biz('Ce compte a été fermé par le DCM : contactez-le.'); }
+async function teamApi(req, res, user, ip) {
+  if (user.role !== 'distributeur' && user.role !== 'partenaire') { denied(user, 'team', ip, 'réservé aux partenaires et distributeurs'); return err(req, res, 403, 'Réservé aux partenaires et aux distributeurs.'); }
+  await settled(); if (req.method === 'GET') return send(req, res, 200, { team: await teamList(user.ref) });
+  const b = await readBody(req, 10e3), extra = {}, fiche = { name: b.name, phone: b.phone, zone: b.zone }, acc = ref => db.all("SELECT id, login FROM users WHERE role='cdi' AND ref=$1", [ref]);
+  const mine = () => { const u = STATE.users.find(x => x.id === String(b.id || '') && x.role === 'CDI' && x.org === user.ref); if (!u) { denied(user, 'team/' + String(b.action).slice(0, 20), ip, 'commercial d’une autre structure'); throw biz('Commercial introuvable.'); } return u; };
+  const open = async (ref, name) => { const u = await createUser(b.login, name, 'cdi', ref); await habLog(user, 'Compte créé ' + u.login + ' : commercial de ' + user.ref + ', créé par sa structure', ip); extra.created = { login: u.login, display: name }; extra.password = u.password; };
+  if (b.action === 'create') { await checkLogin(b.login, 'cdi'); if (STATE.users.filter(u => u.role === 'CDI' && u.org === user.ref).length >= 200) throw biz('Nombre maximal de commerciaux atteint : contactez le DCM.'); const r = await execute(user, 'cdiCreate', fiche, ip); await open(r.id, String(b.name).trim()); }
+  else if (b.action === 'account') { const u = mine(); if (u.status === 'inactif') throw biz('Réactivez d’abord ce commercial.'); if ((await acc(u.id)).length) throw biz('Ce commercial a déjà un compte.'); await open(u.id, u.name); }
+  else if (b.action === 'update') { mine(); await execute(user, 'cdiUpdate', Object.assign({ id: b.id }, fiche), ip); }
+  else if (b.action === 'toggle') { const u = mine(); await teamGuard(u.id); await execute(user, 'cdiToggle', { id: u.id }, ip); await syncTeamAccount(user, u.id, ip); }
+  else if (b.action === 'reset') { const u = mine(), L = await acc(u.id); if (!L.length) throw biz('Ce commercial n’a pas encore de compte.'); extra.password = newPassword(); await setPassword(L[0].id, extra.password, true); await db.q('DELETE FROM sessions WHERE user_id=$1', [L[0].id]); extra.created = { login: L[0].login, display: u.name }; await habLog(user, 'Mot de passe réinitialisé : ' + L[0].login + ' (sessions fermées) par sa structure', ip); }
+  else throw biz('Action inconnue.');
+  await settled(); return send(req, res, 200, Object.assign({ team: await teamList(user.ref) }, extra, JSON.parse(viewJSON(user))));
 }
 
 /* ---------- Rapports intelligents (section 19, 20.08, 21.15) ---------- */
@@ -619,7 +644,9 @@ async function api(req, res, route, url) {
       if (cmd === 'defDeclare') payload.photo = false; // photo du produit défectueux obligatoire : seule une image réellement reçue compte
       if (payload.photoData) { payload.photoId = await storePhoto(payload.photoData, user); stored.push(payload.photoId); delete payload.photoData; if (cmd === 'visitFinish' || cmd === 'defDeclare') payload.photo = true; }
       if (payload.depPhotoData) { payload.depPhotoId = await storePhoto(payload.depPhotoData, user); stored.push(payload.depPhotoId); delete payload.depPhotoData; }
+      if (cmd === 'cdiToggle') await teamGuard(String(payload.id || ''));
       const out = await execute(user, cmd, payload, ip, { user, since: b.d === 1 ? +b.since || 0 : 0, scope: String(b.scope || '') });
+      if (cmd === 'cdiToggle') await syncTeamAccount(user, String(payload.id || ''), ip);
       if (stored.length && /^\{"result":\{"dup":true/.test(out)) for (const id of stored) await db.q('DELETE FROM photos WHERE id=$1', [id]).catch(() => { });
       return send(req, res, 200, out);
     } catch (e) {
@@ -638,6 +665,7 @@ async function api(req, res, route, url) {
         : { id: null, code: c.code, name: c.name, commune: c.commune, d: c.d, level: c.level, reasons: c.reasons, mine: false });
     return send(req, res, 200, { matches });
   }
+  if (route === 'team') return await teamApi(req, res, user, ip);
   if (route === 'portfolios' || route.startsWith('portfolios/')) { await settled(); return portfolioApi(req, res, user, route === 'portfolios' ? '' : decodeURIComponent(route.slice(11)), ip); }
   if (route.startsWith('export/')) { await settled(); return exportApi(req, res, user, decodeURIComponent(route.slice(7)), ip); }
   if (route === 'reports' || route.startsWith('reports/')) return await reportsApi(req, res, user, route === 'reports' ? '' : route.slice(8), ip);
@@ -663,7 +691,7 @@ async function api(req, res, route, url) {
           const name = String(f.name || display).trim(); if (!name) throw biz('Nom obligatoire.');
           if (b.role === 'commercial') ref = (await execute(user, 'commercialCreate', { name, city: f.city, zone: f.zone, phone: f.phone, visites: f.visites, uniques: f.uniques, nouveaux: f.nouveaux, ca: f.ca }, ip)).id;
           else if (b.role === 'gest' || b.role === 'gsenior') { ref = (await execute(user, 'staffCreate', { kind: b.role === 'gest' ? 'GEST' : 'GSEN', name, pf: f.pf, zone: f.zone, phone: f.phone, orgs: b.role === 'gest' ? f.orgs || [] : undefined, coms: b.role === 'gest' ? f.coms || [] : undefined }, ip)).id; }
-          else if (b.role === 'distributeur' || b.role === 'partenaire') ref = (await execute(user, 'orgCreate', { type: b.role === 'distributeur' ? 'Distributeur' : 'Partenaire', name, city: f.city, zone: f.zone, phone: f.phone, com: f.com, gest: f.gest, partner: f.partner }, ip)).id;
+          else if (b.role === 'distributeur' || b.role === 'partenaire') ref = (await execute(user, 'orgCreate', { type: b.role === 'distributeur' ? 'Distributeur' : 'Partenaire', name, city: f.city, zone: f.zone, phone: f.phone, com: f.com, gest: f.gest }, ip)).id;
           else throw biz('Choisissez le périmètre de ce compte.');
         } else if ((b.role === 'distributeur' || b.role === 'partenaire') && refExists(b.role, ref)) {
           // structure existante : ses deux rattachements (commercial BBL et gestionnaire) sont obligatoires

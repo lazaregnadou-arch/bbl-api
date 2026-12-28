@@ -28,38 +28,26 @@ function payAll(S) {
   run('versementConfirm', { id: v.id }, MGR); return v;
 }
 
-test('prix de cession : contrat, puis avenant en vigueur à la date de la vente, sinon prix catalogue', () => {
-  const S = fresh(); const c = S.contracts.find(x => x.org === 'd1');
-  assert.equal(E.cessPrice('d1', SKU), c.prices[SKU]);
-  assert.equal(E.cessPrice('inconnu', SKU), E.P(SKU).cess, 'sans contrat : prix catalogue');
-  run('avenant', { ctr: c.id, sku: SKU, price: c.prices[SKU] + 500 }, MGR);
-  assert.equal(E.cessPrice('d1', SKU), c.prices[SKU] + 500, 'avenant appliqué');
-  assert.equal(E.cessPrice('d1', SKU, null, Date.now() - DAY), c.prices[SKU], 'une vente antérieure garde l’ancien prix');
-  rejects(() => run('avenant', { ctr: c.id, sku: SKU, price: 0 }, MGR), /Prix obligatoire/);
-  rejects(() => run('avenant', { ctr: c.id, sku: 'XXX', price: 100 }, MGR), /Produit inconnu/);
-  rejects(() => run('avenant', { ctr: c.id, sku: SKU, price: 100 }, D1), /non autorisée/);
+test('prix d’une structure : cession et conventionnel datés, historisés, jamais rétroactifs', () => {
+  const S = fresh(), c = S.contracts.find(x => x.org === 'd1'), ce = c.prices[SKU], set = (rows, o) => run('pricesSet', Object.assign({ org: 'd1', rows }, o), MGR);
+  assert.equal(E.cessPrice('d1', SKU), ce); assert.equal(E.convPrice('d1', SKU), E.P(SKU).pv, 'à défaut : catalogue'); assert.equal(E.cessPrice('inconnu', SKU), E.P(SKU).cess, 'sans contrat : prix catalogue');
+  set([{ sku: SKU, cess: ce + 100, conv: 9900 }]); set([{ sku: SKU, cess: ce + 500, conv: 9800 }]);
+  assert.equal(E.cessPrice('d1', SKU), ce + 500, 'à la même date, le dernier prix enregistré'); assert.equal(E.convPrice('d1', SKU), 9800); assert.equal(E.convPrice('d2', SKU), E.P(SKU).pv, 'propre à chaque structure');
+  assert.equal(E.cessPrice('d1', SKU, null, Date.now() - DAY), ce, 'une vente antérieure garde l’ancien prix'); assert.equal(c.avenants.length, 2); assert.equal(c.convs.length, 2);
+  set([{ sku: SKU, cess: ce, conv: 9500 }], { from: Date.now() + 5 * DAY }); assert.equal(E.convPrice('d1', SKU), 9800); assert.equal(E.convPrice('d1', SKU, Date.now() + 6 * DAY), 9500, 'prix programmé');
+  rejects(() => set([{ sku: SKU, cess: 0, conv: 9000 }]), /cession obligatoire/); rejects(() => set([{ sku: 'XXX', cess: 1, conv: 2 }]), /Produit inconnu/); rejects(() => set([{ sku: SKU, cess: 9000, conv: 8000 }]), /inférieur au prix de cession/);
+  rejects(() => run('pricesSet', { org: 'd1', rows: [{ sku: SKU, cess: 1, conv: 2 }] }, D1), /non autorisée/);
+  assert.ok(S.notifs.filter(n => n.to === 'ci1' || n.to === 'com1').every(n => !/cession/i.test(n.title + n.body)), 'le prix de cession n’est annoncé qu’à la structure'); assert.ok(S.notifs.some(n => n.to === 'org:d1' && /cession/.test(n.body)));
 });
 
-test('commission directe = montant − coût de cession ; indirecte = packs × taux, versée au partenaire', () => {
-  const S = fresh(); const o = S.orgs.find(x => x.id === 'd1'); const ctr = S.contracts.find(x => x.org === 'd1');
-  const { s, dir, ind } = sell(S, 3, 9000);
-  assert.equal(s.amount, 27000); assert.equal(s.cost, 3 * E.cessPrice('d1', SKU));
-  assert.equal(dir.amount, s.amount - s.cost); assert.equal(dir.ben, 'd1'); assert.equal(dir.state, 'provisoire');
-  assert.ok(o.partner, 'd1 est rattaché à un partenaire dans la démo');
-  assert.equal(ind.ben, o.partner); assert.equal(ind.amount, Math.round(3 * ctr.indirect.rate)); assert.equal(ind.state, 'provisoire'); ok();
-});
-
-test('financement « marge » : l’indirecte est retirée de la commission directe du distributeur', () => {
-  const S = fresh(); run('funding', {}, MGR); assert.equal(S.params.funding, 'marge');
-  const { s, dir, ind } = sell(S, 2, 9000);
-  assert.equal(dir.amount, s.amount - s.cost - ind.amount);
-  rejects(() => run('funding', {}, D1), /non autorisée/);
-});
-
-test('distributeur direct (sans partenaire) : aucune commission indirecte', () => {
-  const S = fresh(); run('transfer', { org: 'd1', partner: '' }, MGR);
-  assert.equal(S.contracts.find(x => x.org === 'd1').indirect, null);
-  assert.equal(sell(S, 2, 9000).ind, undefined);
+test('commission = (prix réel − cession) × quantité, pour la structure ; plus de commission indirecte', () => {
+  const S = fresh(); run('pricesSet', { org: 'd1', rows: [{ sku: SKU, cess: 7000, conv: 9500 }] }, MGR);
+  const { s, dir, ind } = sell(S, 3, 9000); assert.equal(s.amount, 27000); assert.equal(s.cost, 21000); assert.equal(dir.amount, 6000); assert.equal(dir.theo, 7500, 'au prix conventionnel'); assert.equal(dir.ben, 'd1'); assert.equal(dir.state, 'provisoire'); assert.equal(ind, undefined);
+  assert.equal(s.lines[0].conv, 9500); assert.equal(s.discount, 1500); assert.ok(S.orgs.every(o => !o.partner)); assert.ok(!S.comm.some(c => c.type === 'indirecte'));
+  const p = S.pdvs.find(x => x.org === 'd1' && x.id !== s.buyer); S.stock['org:d1'][SKU] = 2400; const v = run('sale', { pdv: p.id, lines: [{ sku: SKU, packs: 2 }], pay: 'Espèces' }, { role: 'cdi', ref: 'ci1' }), c2 = S.comm.find(c => c.sale === v.id);
+  assert.equal(c2.ben, 'd1', 'vente du commercial : commission à sa structure'); assert.equal(c2.amount, 5000, 'sans prix saisi : prix conventionnel');
+  const sc = E.pilotScope({ role: 'distributeur', ref: 'd1' }), t = Date.now(), C = E.pilotComm(sc, t - 6e4, t + 6e4); assert.equal(C.t, 11000); assert.equal(C.ag.ci1, 5000); assert.equal(C.ag[''], 6000); assert.equal(C.by[SKU], 11000);
+  assert.equal(E.pilotComm(E.pilotScope({ role: 'distributeur', ref: 'd1' }, { act: 'ci1' }), t - 6e4, t + 6e4).t, 5000); ok();
 });
 
 test('cycle : provisoire → acquise (vente soldée) → validée → réglée ; pas de double règlement', () => {

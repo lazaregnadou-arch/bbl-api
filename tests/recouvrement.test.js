@@ -55,5 +55,5 @@ test('opération retransmise : un seul recouvrement', () => {
 });
 test('migration : anciennes ventes jamais transformées en dettes', () => {
   fixture(); const s = sale(1, { encaisse: 0 }); delete s.paid; delete s.wait; delete S.recouv; S.schema = 74; S = E.migrate(JSON.parse(JSON.stringify(S))); E.bindState(S);
-  assert.deepEqual(S.recouv, []); assert.equal(S.schema, 75); assert.equal(due(), 0); assert.throws(() => rec(100), /Aucune somme/); clean();
+  assert.deepEqual(S.recouv, []); assert.equal(S.schema, E.SCHEMA); assert.equal(due(), 0); assert.throws(() => rec(100), /Aucune somme/); clean();
 });

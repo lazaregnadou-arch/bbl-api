@@ -42,7 +42,7 @@ test('01-03 Senior : portefeuilles A et B et données nationales autorisés', as
 test('04-05 Senior : modifier un encaissement ou valider une commission est refusé par le serveur', async () => {
   const s = await as('gest.senior'); const st = (await s.req('state')).body.state; const v0 = st.v;
   for (const [cmd, p] of [['versementConfirm', { id: (st.versements.find(v => v.status === 'à confirmer') || st.versements[0]).id }], ['versementReject', { id: st.versements[0].id, reason: 'x' }], ['versementDeclare', { amount: 1000 }],
-    ['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['avenant', { ctr: st.contracts[0].id, sku: 'BBL-TRB', price: 1 }], ['mvApprove', { id: st.moves.find(m => m.from !== 'dir').id }], ['defDecide', { id: 'x', dec: 'regul' }], ['quarDispose', { sku: 'BBL-TRB', packs: 1, mode: 'regul' }], ['pfAssignOrg', { org: 'd1', pf: 'PF2' }]]) {
+    ['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['pricesSet', { org: 'd1', rows: [{ sku: 'BBL-TRB', cess: 1, conv: 2 }] }], ['mvApprove', { id: st.moves.find(m => m.from !== 'dir').id }], ['defDecide', { id: 'x', dec: 'regul' }], ['quarDispose', { sku: 'BBL-TRB', packs: 1, mode: 'regul' }], ['pfAssignOrg', { org: 'd1', pf: 'PF2' }]]) {
     const r = await s.cmd(cmd, p); assert.equal(r.status, 400, cmd); assert.match(r.body.error, /non autorisée/, cmd); }
   assert.equal((await s.req('state')).body.state.v, v0, 'aucune donnée modifiée');
   assert.equal((await s.req('admin/users', { action: 'update', id: 1, role: 'gsenior', ref: 'gs1' })).status, 403, 'aucune habilitation sur les autres utilisateurs');
@@ -71,7 +71,8 @@ test('08-09 Gestionnaire A : URL modifiée ou appel direct de l’API du portefe
 });
 test('10-11 Gestionnaire A : finances de son portefeuille en lecture, toute opération financière refusée', async () => {
   const a = await as('gest.abidjan'); const st = (await a.req('state')).body.state; const v0 = st.v;
-  assert.ok(st.versements.length > 0 && st.payments.length >= 0 && st.comm.length > 0, 'données financières visibles');
+  assert.ok(st.versements.length > 0, 'encaissements visibles'); assert.equal(st.comm.length + st.payments.length, 0, 'aucune commission pour un gestionnaire simple');
+  const pf = await a.req('portfolios/PF1'), cs = await a.req('export/portefeuille-PF1.csv'); assert.ok(!/comm(Due|Paid)/.test(pf.text) && !/ommission/.test(cs.text)); assert.ok(!/"cost"/.test(JSON.stringify(st)));
   for (const [cmd, p] of [['versementConfirm', { id: st.versements[0].id }], ['versementReject', { id: st.versements[0].id, reason: 'x' }], ['commValidate', { org: 'd1' }], ['commPay', { org: 'd1', proof: 'x' }], ['contractUpdate', { ctr: st.contracts[0].id }],
     ['litResolve', { id: st.moves[0].id, how: 'perte' }], ['sale', { pdv: st.pdvs[0].id, lines: [] }], ['pfAssignGest', { user: 'g1', pf: 'PF2' }], ['staffCreate', { kind: 'GSEN', name: 'Moi' }]]) {
     const r = await a.cmd(cmd, p); assert.equal(r.status, 400, cmd); assert.match(r.body.error, /non autorisée/, cmd); }

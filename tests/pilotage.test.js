@@ -6,7 +6,7 @@ const MGR = { role: 'manager', ref: 'mgr1' }, DAY = E.DAY, D = s => Date.parse(s
 function base() {
   const S = E.blankState(false); E.bindState(S);
   S.users.push({ id: 'c1', name: 'Com Un', role: 'COM', org: 'dir', status: 'actif' }, { id: 'c2', name: 'Com Deux', role: 'COM', org: 'dir', status: 'actif' }, { id: 'k1', name: 'Ext Un', role: 'CDI', org: 'd1', status: 'actif' });
-  S.orgs.push({ id: 'p1', type: 'Partenaire', name: 'Part Un', city: 'Abidjan', com: 'c1' }, { id: 'd1', type: 'Distributeur', name: 'Dist Un', city: 'Abidjan', com: 'c1', partner: 'p1' }, { id: 'd2', type: 'Distributeur', name: 'Dist Deux', city: 'Bouaké', com: 'c2' });
+  S.orgs.push({ id: 'p1', type: 'Partenaire', name: 'Part Un', city: 'Abidjan', com: 'c1' }, { id: 'd1', type: 'Distributeur', name: 'Dist Un', city: 'Abidjan', com: 'c1' }, { id: 'd2', type: 'Distributeur', name: 'Dist Deux', city: 'Bouaké', com: 'c2' });
   const P = (id, org, com, city, x) => S.pdvs.push(Object.assign({ id, code: id, name: 'PDV ' + id, type: 'Bar', classe: 'C', city, commune: 'X', org, com, created: Date.now() - 200 * DAY, firstSale: 1, lastSale: Date.now(), phone: '—', stock: {} }, x));
   P('pdv1', 'd1', 'c1', 'Abidjan'); P('pdv2', 'p1', 'c1', 'Abidjan'); P('pdv3', 'd2', 'c2', 'Bouaké', { type: 'Hôtel' }); return S;
 }
@@ -32,10 +32,10 @@ test('prorata : jour, semaine et dates libres suivent le calendrier commercial, 
   const f = E.fixedHolidays(2027); assert.ok(['2027-03-29', '2027-05-06', '2027-05-17', '2027-08-07'].every(d => f.includes(d)), 'Pâques 2027 : 28 mars');
 });
 
-test('aucun double comptage : national = somme des ventes ; partenaire individuel et consolidé', () => {
+test('aucun double comptage : national = somme des ventes ; partenaire : ses seules ventes', () => {
   const S = base(), n = Date.now() - 1000; sale(S, n, 'com:c1', 'c1', 'pdv1', 1, 1000); sale(S, n, 'org:p1', 'c1', 'pdv2', 2, 2000); sale(S, n, 'org:d1', 'c1', 'pdv1', 3, 3000, { agent: 'k1' }); sale(S, n, 'org:d2', 'c2', 'pdv3', 4, 4000);
   const ca = (a, q, f) => { const sc = E.pilotScope(a, q); return E.pilotSales(sc, n - 1, n + 9, f && f(sc)).ca; }, C = { role: 'commercial', ref: 'c1' }, Pt = { role: 'partenaire', ref: 'p1' };
-  assert.equal(ca(MGR), 10000); assert.equal(ca(C), 6000); assert.equal(ca(C, {}, s => s.direct), 1000); assert.equal(ca(Pt), 2000); assert.equal(ca(Pt, {}, s => s.net.sale), 5000);
+  assert.equal(ca(MGR), 10000); assert.equal(ca(C), 6000); assert.equal(ca(C, {}, s => s.direct), 1000); assert.equal(ca(Pt), 2000); assert.equal(E.pilotScope(Pt).net, null, 'un partenaire n’a pas de distributeurs');
   assert.equal(ca({ role: 'cdi', ref: 'k1' }), 3000); assert.equal(ca(MGR, { act: 'd2' }), 4000); assert.equal(ca(MGR, { city: 'Bouaké' }), 4000); assert.equal(ca(MGR, { reg: 'Vallée du Bandama', type: 'Bar' }), 0); assert.equal(ca(MGR, { sku: 'BBL-NRG-250' }), 0);
   const R = E.pilotRank(['p1', 'd1', 'd2'], E.pilotPeriod({ per: 'perso', from: new Date(n).toISOString().slice(0, 10), to: new Date(n).toISOString().slice(0, 10) }), 'ca'); assert.deepEqual(R.map(x => x.id), ['d2', 'd1', 'p1'], 'sans objectif : par réalisé');
   assert.deepEqual(E.pilotCats(E.pilotScope(MGR)).map(c => c.k + c.ids.length), ['com2', 'par1', 'dis2', 'cdi1']);

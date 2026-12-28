@@ -81,7 +81,9 @@ test('différences : navigateurs synchronisés au hasard = rechargement complet 
     [2, () => { H.run('ficheUpdate', { id: pick(['d1', 'd2', 'com1', 'g1']), zone: 'Zone ' + Math.floor(rnd() * 5), phone: '0102' + Math.floor(rnd() * 1e6) }, MGR); }],
     [2, () => { H.run('paramsSave', { lowPacks: 5 + Math.floor(rnd() * 20), retardDays: 10, wowDrop: 20, momDrop: 10, gpsMaxDist: 100, versementValidation: true }, MGR); }],
     [2, () => { H.run('goalSet', { id: pick(['d1', 'com1', 'p1']), months: [E.ymOf()], visites: 1 + Math.floor(rnd() * 200), nouveaux: 3, qty: { 'BBL-TRB': Math.floor(rnd() * 90) } }, MGR); }],
-    [2, () => { H.run('goalSet', { id: pick(['ci1', 'ci3']), months: [E.ymOf()], visites: 1 + Math.floor(rnd() * 90) }, MGR); }],
+    [2, () => { const o = pick(['d1', 'p1']), m = E.ymOf(); if (E.goalOf(o, m)) H.run('goalSplit', { org: o, months: [m], rows: E.goalPropose(o, m, pick(['egal', 'ventes', 'pdv'])) }, MGR); }],
+    [2, () => { const cv = 9000 + 100 * Math.floor(rnd() * 9); H.run('pricesSet', { org: pick(orgs), rows: [{ sku: 'BBL-TRB', cess: 6000 + 100 * Math.floor(rnd() * 9), conv: cv }] }, MGR); }],
+    [2, () => { const p = pick(S().pdvs.filter(x => x.org === 'd1')); H.run('pdvAssign', { cdi: pick(['ci1', 'ci2', null]), pdvs: [p.id] }, { role: 'distributeur', ref: 'd1' }); }],
     [2, () => { H.run('targetsSet', { id: pick(['d1', 'com1', 'p1']), volume: 100 + Math.floor(rnd() * 500) }, MGR); }],
     [5, () => { const com = pick(['com1', 'com2']); const p = pick(S().pdvs.filter(x => x.com === com)); if (!p) return; const t0 = Date.now() - Math.floor(rnd() * 3e6), vid = 'VIS-R' + String(++vn).padStart(7, '0');
       H.run('visitStart', { vid, pdv: p.id, startTs: t0 }, { role: 'commercial', ref: com });

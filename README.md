@@ -61,4 +61,11 @@ Les commandes à livrer aux PDV et les transferts entre structures gardent l'anc
 - Le vendeur saisit la quantité et le prix unitaire réel. Vente sur place (`sale`, et `visitFinish` sauf commande prise par un commercial BBL pour une structure) : le stock du vendeur est débité tout de suite, le mouvement est clos (`direct`), rien n'est à valider. Un commercial interne vend le stock de sa structure.
 - Montant = quantité × prix. Le chiffre d'affaires, au total, par acteur et par produit, est calculé à partir des ventes (`salesSum`).
 - `saleCancel` (DCM, motif obligatoire) corrige une erreur : stock rendu, chiffre d'affaires et commission retirés, trace conservée.
+
+### Réseau, prix et objectifs (28/12/2026)
+
+- Un partenaire n'a pas de distributeurs : chaque structure a ses propres commerciaux, qu'elle gère elle-même (route `team`, comptes `cdi` de sa structure uniquement).
+- `pricesSet` (DCM) : prix de cession et prix conventionnel par structure et par produit, datés, jamais rétroactifs.
+- Commission = (prix réel − prix de cession) × quantité, pour la structure. Visible : structure concernée, DCM, DAF, DG, gestionnaire senior. Les autres profils ne reçoivent ni commission ni prix de cession.
+- `goalSet` (DCM) fixe l'objectif ; `goalSplit` le répartit entre les commerciaux actifs, avec un total obligatoirement égal.
 - Les commandes passées par un PDV et les demandes en attente de stock gardent la livraison validée par le DCM.
