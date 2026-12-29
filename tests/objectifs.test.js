@@ -89,19 +89,19 @@ test('anciens objectifs utilisés tant que rien n’est fixé ; confidentialité
   assert.deepEqual(see('commercial', 'com1'), ['com1', 'd1', 'p1']); assert.deepEqual(see('distributeur', 'd1'), ['d1']); assert.deepEqual(see('partenaire', 'p1'), ['p1']); assert.deepEqual(see('cdi', 'cdi1'), []);
 });
 
-test('répartition : la somme des commerciaux est exactement l’objectif fixé par le DCM', () => {
+test('répartition : jamais plus que l’objectif du DCM ; ce qui manque reste à décliner', () => {
   const S = base(), mo = ['2026-11'], D1 = { role: 'distributeur', ref: 'd1' }; S.users.push({ id: 'cdi2', name: 'Zoé', role: 'CDI', org: 'd1', status: 'actif' }, { id: 'x1', name: 'Autre', role: 'CDI', org: 'p1', status: 'actif' });
   const row = (id, v, n, q) => ({ id, visites: v, nouveaux: n, qty: q ? { 'BBL-TRB': q } : {} }), split = (rows, a, o) => run('goalSplit', Object.assign({ months: mo, rows }, o), a || D1);
   assert.throws(() => split([row('cdi1', 1), row('cdi2', 1)]), /pas encore fixé/); assert.equal(E.goalSplitOf('d1', mo[0]).st, '');
   run('goalSet', { id: 'd1', months: mo, visites: 101, nouveaux: 5, qty: { 'BBL-TRB': 81 } }, M); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'afaire'); assert.ok(S.notifs.some(n => n.to === 'org:d1' && /à répartir/.test(n.body)));
-  assert.throws(() => split([row('cdi1', 50, 3, 40), row('cdi2', 50, 2, 41)]), /il manque 1/); assert.throws(() => split([row('cdi1', 51, 3, 41), row('cdi2', 50, 2, 41)]), /en trop 1/);
+  split([row('cdi1', 50, 3, 40), row('cdi2', 50, 2, 41)]); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'reste'); assert.equal(E.goalSplitOf('d1', mo[0]).d[0].left, 1); split([row('cdi1', 0), row('cdi2', 0)]); assert.equal(E.goalOf('cdi1', mo[0]), null); assert.throws(() => split([row('cdi1', 51, 3, 41), row('cdi2', 50, 2, 41)]), /en trop 1/);
   assert.throws(() => split([row('cdi1', 101, 5, 81)]), /tous vos commerciaux/); assert.throws(() => split([row('cdi1', 101, 5, 81), row('x1', 0)]), /tous vos commerciaux/); assert.throws(() => split([row('cdi1', 102, 5, 81), row('cdi2', -1)]), /invalide/);
   assert.throws(() => split([], { role: 'cdi', ref: 'cdi1' }), /autorisée/); assert.throws(() => split([], { role: 'commercial', ref: 'com1' }), /autorisée/); assert.equal(E.goalOf('cdi1', mo[0]), null, 'un refus n’enregistre rien');
   for (const id of ['cdi1', 'd1']) assert.throws(() => run('goalSet', { id, months: mo, visites: 5 }, D1), /autorisée/); assert.throws(() => run('goalSet', { id: 'cdi1', months: mo, visites: 5 }, M), /répartition/);
   for (const mode of ['egal', 'ventes', 'pdv', 'prec']) { const R = E.goalPropose('d1', mo[0], mode); assert.equal(R.reduce((a, r) => a + r.visites, 0), 101, mode); assert.equal(R.reduce((a, r) => a + (r.qty['BBL-TRB'] || 0), 0), 81, mode); split(R); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'ok'); }
   split([row('cdi1', 100, 5, 1), row('cdi2', 1, 0, 80)]); assert.equal(E.goalOf('cdi1', mo[0]).ca + E.goalOf('cdi2', mo[0]).ca, E.goalOf('d1', mo[0]).ca, 'même prix, même CA');
   run('goalSet', { id: 'd1', months: mo, visites: 90, nouveaux: 5, qty: { 'BBL-TRB': 81 } }, M); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'ajuster'); run('goalSet', { id: 'd1', months: mo, visites: 101, nouveaux: 5, qty: { 'BBL-TRB': 81 } }, M); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'ok');
-  run('cdiToggle', { id: 'cdi2' }, D1); assert.equal(E.goalSplitOf('d1', mo[0]).st, 'ajuster', 'commercial parti : à refaire'); split([row('cdi1', 101, 5, 81)]); assert.equal(E.goalOf('cdi2', mo[0]), null); assert.throws(() => run('cdiUpdate', { id: 'x1', name: 'Vol' }, D1), /introuvable/);
+  S.users.find(u => u.id === 'cdi2').status = 'inactif'; assert.equal(E.goalSplitOf('d1', mo[0]).st, 'reste', 'commercial parti : sa part est à reprendre'); split([row('cdi1', 101, 5, 81)]); assert.equal(E.goalOf('cdi2', mo[0]), null); assert.throws(() => run('cdiUpdate', { id: 'x1', name: 'Vol' }, D1), /introuvable/);
   run('goalSet', { id: 'd1', months: mo }, M); assert.equal(E.goalOf('cdi1', mo[0]), null, 'objectif retiré : répartition effacée');
   assert.deepEqual(E.shareInt(10, [1, 1, 1]), [4, 3, 3]); assert.deepEqual(E.shareInt(7, [0, 0]), [4, 3]); assert.deepEqual(E.shareInt(0, [2, 1]), [0, 0]);
 });

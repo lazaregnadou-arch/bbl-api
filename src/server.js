@@ -94,11 +94,11 @@ async function checkLogin(login, role) {
   if (await db.one('SELECT 1 FROM users WHERE login=$1', [login])) throw biz('Cet identifiant existe déjà.');
   return login;
 }
-async function createUser(login, display, role, ref) {
+async function createUser(login, display, role, ref, active = true) {
   login = await checkLogin(login, role);
   const pw = newPassword(), salt = crypto.randomBytes(16).toString('hex');
-  const r = await db.one('INSERT INTO users(login,display,role,ref,salt,hash,active,must_change,created) VALUES($1,$2,$3,$4,$5,$6,TRUE,TRUE,$7) RETURNING id',
-    [login, String(display || login).slice(0, 60), role, String(ref), salt, await scrypt(pw, salt), Date.now()]);
+  const r = await db.one('INSERT INTO users(login,display,role,ref,salt,hash,active,must_change,created) VALUES($1,$2,$3,$4,$5,$6,$8,TRUE,$7) RETURNING id',
+    [login, String(display || login).slice(0, 60), role, String(ref), salt, await scrypt(pw, salt), Date.now(), active]);
   return { id: r.id, login, password: pw };
 }
 
@@ -165,6 +165,7 @@ function execute(user, cmd, payload, ip, withView) {
         throw e;
       }
       VERSION += 1; SYNC.record(VERSION, ch);
+      if (result && (result.team || result.drop)) await teamAccounts(user, result, ip);
       if (VERSION % 200 === 0) snapshot('Automatique (toutes les 200 opérations)').catch(e => log('Point de restauration en échec :', e.message));
     }
     // la vue renvoyée est calculée sous le même verrou : elle contient cette opération et aucune opération non validée ;
@@ -389,7 +390,7 @@ function ficheOf(role, ref) { const S = STATE; const u = S.users.find(x => x.id 
   const o = S.orgs.find(x => x.id === ref); if (o) return { kind: 'org', id: o.id, name: o.name, zone: o.zone || '', phone: o.phone || '', city: o.city || '', com: o.com || null, pf: o.pf || null, type: o.type };
   const p = S.pdvs.find(x => x.id === ref); if (p) return { kind: 'pdv', id: p.id, name: p.name, city: p.city, phone: p.phone, code: p.code }; return null; }
 function refExists(role, ref) { const S = STATE; if (role === 'manager') return S.users.some(u => u.id === ref && u.role === 'MGR');
-  if (STAFF_ROLE[role]) return S.users.some(u => u.id === ref && u.role === STAFF_ROLE[role]); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI');
+  if (STAFF_ROLE[role]) return S.users.some(u => u.id === ref && u.role === STAFF_ROLE[role]); if (role === 'commercial') return S.users.some(u => u.id === ref && u.role === 'COM'); if (role === 'cdi') return S.users.some(u => u.id === ref && u.role === 'CDI' && u.status !== 'inactif');
   if (role === 'pdv') return S.pdvs.some(p => p.id === ref); const o = S.orgs.find(x => x.id === ref); return !!o && o.type === (role === 'distributeur' ? 'Distributeur' : 'Partenaire'); }
 const usersList = async () => (await db.all('SELECT id, login, display, role, ref, active, last_login FROM users ORDER BY role, display')).map(u => ({ id: u.id, login: u.login, display: u.display, role: u.role, ref: u.ref, active: !!u.active, lastLogin: u.last_login, refLabel: refLabel(u.role, u.ref), fiche: ficheOf(u.role, u.ref) }));
 
@@ -434,19 +435,23 @@ const teamList = async org => { const T = STATE.users.filter(u => u.role === 'CD
 /* compte ouvert ou fermé selon la fiche du commercial ; à la fermeture, ses sessions s'arrêtent tout de suite */
 async function syncTeamAccount(user, ref, ip) { const on = (STATE.users.find(u => u.id === ref) || {}).status !== 'inactif';
   for (const t of await db.all("SELECT id, login, active FROM users WHERE role='cdi' AND ref=$1", [ref])) { if (!!t.active === on) continue; await db.q('UPDATE users SET active=$1 WHERE id=$2', [on, t.id]);
-    if (!on) { await db.q('DELETE FROM sessions WHERE user_id=$1', [t.id]); await revokeDevices(t.id, 'compte désactivé'); } await habLog(user, 'Compte ' + t.login + (on ? ' réactivé' : ' désactivé (sessions fermées)') + ' par sa structure', ip); } }
-/* un compte fermé par le DCM (fiche encore active) ne peut pas être rouvert par la structure en désactivant puis réactivant la fiche */
-async function teamGuard(ref) { if ((STATE.users.find(u => u.id === ref) || {}).status !== 'inactif' && (await db.all("SELECT 1 FROM users WHERE role='cdi' AND ref=$1 AND NOT active", [ref])).length) throw biz('Ce compte a été fermé par le DCM : contactez-le.'); }
+    if (!on) { await db.q('DELETE FROM sessions WHERE user_id=$1', [t.id]); await revokeDevices(t.id, 'compte désactivé'); } await habLog(user, 'Compte ' + t.login + (on ? ' ouvert' : ' désactivé (sessions fermées)') + ' : décision enregistrée sur la fiche du commercial', ip); } }
+/* suite d'une décision : compte ouvert (création validée) ou fermé (suppression terminée) ; création rejetée : l'accès, jamais utilisé, est retiré */
+async function teamAccounts(user, r, ip) { try { for (const ref of r.team || []) await syncTeamAccount(user, ref, ip);
+  for (const ref of r.drop || []) for (const t of await db.all("SELECT id, login FROM users WHERE role='cdi' AND ref=$1 AND NOT active AND last_login IS NULL", [ref])) { await db.q('DELETE FROM users WHERE id=$1', [t.id]); await habLog(user, 'Accès ' + t.login + ' retiré : création du compte rejetée', ip); }
+  } catch (e) { log('Compte commercial non synchronisé :', e.message); } }
 async function teamApi(req, res, user, ip) {
   if (user.role !== 'distributeur' && user.role !== 'partenaire') { denied(user, 'team', ip, 'réservé aux partenaires et distributeurs'); return err(req, res, 403, 'Réservé aux partenaires et aux distributeurs.'); }
   await settled(); if (req.method === 'GET') return send(req, res, 200, { team: await teamList(user.ref) });
-  const b = await readBody(req, 10e3), extra = {}, fiche = { name: b.name, phone: b.phone, zone: b.zone }, acc = ref => db.all("SELECT id, login FROM users WHERE role='cdi' AND ref=$1", [ref]);
+  const b = await readBody(req, 10e3), extra = {}, fiche = { name: b.name, phone: b.phone, zone: b.zone, reason: b.reason }, acc = ref => db.all("SELECT id, login FROM users WHERE role='cdi' AND ref=$1", [ref]);
   const mine = () => { const u = STATE.users.find(x => x.id === String(b.id || '') && x.role === 'CDI' && x.org === user.ref); if (!u) { denied(user, 'team/' + String(b.action).slice(0, 20), ip, 'commercial d’une autre structure'); throw biz('Commercial introuvable.'); } return u; };
-  const open = async (ref, name) => { const u = await createUser(b.login, name, 'cdi', ref); await habLog(user, 'Compte créé ' + u.login + ' : commercial de ' + user.ref + ', créé par sa structure', ip); extra.created = { login: u.login, display: name }; extra.password = u.password; };
-  if (b.action === 'create') { await checkLogin(b.login, 'cdi'); if (STATE.users.filter(u => u.role === 'CDI' && u.org === user.ref).length >= 200) throw biz('Nombre maximal de commerciaux atteint : contactez le DCM.'); const r = await execute(user, 'cdiCreate', fiche, ip); await open(r.id, String(b.name).trim()); }
-  else if (b.action === 'account') { const u = mine(); if (u.status === 'inactif') throw biz('Réactivez d’abord ce commercial.'); if ((await acc(u.id)).length) throw biz('Ce commercial a déjà un compte.'); await open(u.id, u.name); }
+  // accès créé fermé : il s'ouvre quand le commercial BBL dédié valide la demande
+  const open = async (ref, name, on) => { const u = await createUser(b.login, name, 'cdi', ref, !!on); await habLog(user, 'Compte créé ' + u.login + ' : commercial de ' + user.ref + ', créé par sa structure' + (on ? '' : ', en attente de validation'), ip); extra.created = { login: u.login, display: name }; extra.password = u.password; };
+  if (b.action === 'create') { await checkLogin(b.login, 'cdi'); if (STATE.users.filter(u => u.role === 'CDI' && u.org === user.ref).length >= 200) throw biz('Nombre maximal de commerciaux atteint : contactez le DCM.'); const r = await execute(user, 'cdiCreate', fiche, ip); await open(r.id, String(b.name).trim()); await syncTeamAccount(user, r.id, ip); }
+  else if (b.action === 'account') { const u = mine(); if (u.status && u.status !== 'actif') throw biz('Ce commercial n’est pas actif.'); if ((await acc(u.id)).length) throw biz('Ce commercial a déjà un compte.'); await checkLogin(b.login, 'cdi');
+    const known = STATE.acctReqs.some(r => r.user === u.id && r.kind === 'création' && r.status === 'validée'); if (!known) await execute(user, 'cdiAccess', { id: u.id }, ip); await open(u.id, u.name, known); }
   else if (b.action === 'update') { mine(); await execute(user, 'cdiUpdate', Object.assign({ id: b.id }, fiche), ip); }
-  else if (b.action === 'toggle') { const u = mine(); await teamGuard(u.id); await execute(user, 'cdiToggle', { id: u.id }, ip); await syncTeamAccount(user, u.id, ip); }
+  else if (b.action === 'toggle') { const u = mine(); await execute(user, 'cdiToggle', { id: u.id }, ip); } // ancienne version de l'application : refus expliqué
   else if (b.action === 'reset') { const u = mine(), L = await acc(u.id); if (!L.length) throw biz('Ce commercial n’a pas encore de compte.'); extra.password = newPassword(); await setPassword(L[0].id, extra.password, true); await db.q('DELETE FROM sessions WHERE user_id=$1', [L[0].id]); extra.created = { login: L[0].login, display: u.name }; await habLog(user, 'Mot de passe réinitialisé : ' + L[0].login + ' (sessions fermées) par sa structure', ip); }
   else throw biz('Action inconnue.');
   await settled(); return send(req, res, 200, Object.assign({ team: await teamList(user.ref) }, extra, JSON.parse(viewJSON(user))));
@@ -646,9 +651,7 @@ async function api(req, res, route, url) {
       if (cmd === 'defDeclare') payload.photo = false; // photo du produit défectueux obligatoire : seule une image réellement reçue compte
       if (payload.photoData) { payload.photoId = await storePhoto(payload.photoData, user); stored.push(payload.photoId); delete payload.photoData; if (cmd === 'visitFinish' || cmd === 'defDeclare') payload.photo = true; }
       if (payload.depPhotoData) { payload.depPhotoId = await storePhoto(payload.depPhotoData, user); stored.push(payload.depPhotoId); delete payload.depPhotoData; }
-      if (cmd === 'cdiToggle') await teamGuard(String(payload.id || ''));
       const out = await execute(user, cmd, payload, ip, { user, since: b.d === 1 ? +b.since || 0 : 0, scope: String(b.scope || '') });
-      if (cmd === 'cdiToggle') await syncTeamAccount(user, String(payload.id || ''), ip);
       if (stored.length && /^\{"result":\{"dup":true/.test(out)) for (const id of stored) await db.q('DELETE FROM photos WHERE id=$1', [id]).catch(() => { });
       return send(req, res, 200, out);
     } catch (e) {
@@ -724,6 +727,7 @@ async function api(req, res, route, url) {
         const pw = newPassword(); await setPassword(t.id, pw, true); await db.q('DELETE FROM sessions WHERE user_id=$1', [t.id]); await habLog(user, 'Mot de passe réinitialisé : ' + t.login + ' (sessions fermées)', ip); extra = { password: pw };
       } else if (b.action === 'toggle') {
         const t = await db.one('SELECT * FROM users WHERE id=$1', [+b.id || 0]); if (!t) throw biz('Compte introuvable.'); if (t.id === user.id) throw biz('Vous ne pouvez pas désactiver votre propre compte.');
+        if (!t.active && t.role === 'cdi' && (STATE.users.find(u => u.id === t.ref) || {}).status === 'inactif') throw biz('Ce compte s’ouvre par une demande de la structure, validée par son commercial BBL.');
         await db.q('UPDATE users SET active=$1 WHERE id=$2', [!t.active, t.id]); if (t.active) { await db.q('DELETE FROM sessions WHERE user_id=$1', [t.id]); await revokeDevices(t.id, 'compte désactivé'); }
         if (t.role === 'pdv') await execute(user, 'pdvConnect', { pdv: t.ref, on: !t.active }, ip);
         await habLog(user, 'Compte ' + t.login + ' ' + (t.active ? 'désactivé (sessions fermées)' : 'réactivé'), ip);

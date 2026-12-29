@@ -41,6 +41,14 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 `gestRecouv` et `orgRecouv` : CA recouvré (jamais compté deux fois). `recouvRest` : pour chaque recouvrement, montant reversé et reste à reverser. Un reversement solde d'abord les recouvrements confirmés par la structure (`alloc[].rev`, `versements.recs`), puis les ventes déjà encaissées, puis les plus anciennes. Une référence unique par opération ; seul un même `opId` (renvoi réseau) est ignoré, jamais un même montant.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes.
 
+## Équipes des partenaires et distributeurs (schéma 81)
+Stock du commercial : `cdi:<id>`. Il vend sur le stock de sa structure tant qu'elle ne lui a rien confié ; dès la première réception confirmée (`own`), uniquement sur le sien. La vente reste celle de la structure (`seller`), `loc` garde le stock débité.
+Mouvements structure ↔ commercial décidés par la structure, jamais par le DCM (sauf inventaires et écarts). `orgLocs` : stock de la structure et de son équipe.
+- Comptes, `S.acctReqs` : `cdiCreate`, `cdiReopen`, `cdiAccess`, `cdiClose` créent une demande ; `cdiDecide` appartient au commercial BBL dédié (au DCM seulement si aucun n'est actif). L'identifiant de connexion est créé fermé et s'ouvre à la validation (`teamAccounts`).
+- Suppression : statut `suppression` dès la demande (ni vente, ni visite, ni approvisionnement). `closingSweep` crée le retour de stock après validation et ferme le compte quand les trois conditions de `cdiSteps` sont réunies : validation, stock rendu, `cdiSettle`. Un écart de quantité passe en litige. Rien n'est effacé. Les dettes des PDV restent à la structure.
+- Objectifs : part directe dans `targets['dir:<structure>']` ; `goalSplit` n'accepte jamais plus que l'objectif du DCM, le reste est « à décliner ». `goalRelease` : à la clôture, le commercial garde ce qu'il a réalisé, le reste redevient à répartir.
+- `teamBoard` : réalisations de chacun et ventes directes ; le total est celui de la structure. Écrans : `src/equipe.js`.
+
 ## Catalogues de prix
 Un catalogue par structure, dans son contrat : `prices` et `pvs` (prix d'achat et de vente d'origine), puis `avenants` et `convs` (modifications datées, jamais effacées).
 Seul le DCM écrit : `pricesSet`, `pricesCancel` (prix programmés), `productUpdate` (prix de base : modèle et ventes directes BBL, sans effet sur les catalogues existants).
