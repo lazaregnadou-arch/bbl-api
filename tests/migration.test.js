@@ -41,7 +41,8 @@ test.after(async () => {
 });
 
 test('transfert SQLite → PostgreSQL : état, comptes, mots de passe, journal, photos et points de restauration', async () => {
-  const st = E.seed(); const pw = 'Ancien-Mot-2026!'; const file = path.join(DATA, 'bbl.db'); oldSqlite(file, st, pw);
+  const st = E.seed(); E.bindState(st); E.suiviSweep(Date.now()); E.bizSweep(Date.now()); // alertes de démonstration déjà à jour : le démarrage n’ajoute pas de version
+  const pw = 'Ancien-Mot-2026!'; const file = path.join(DATA, 'bbl.db'); oldSqlite(file, st, pw);
   const out = execFileSync(process.execPath, [path.join(ROOT, 'src/migrer_sqlite.js'), file], { env, encoding: 'utf8' });
   assert.match(out, /Transfert terminé/);
   assert.throws(() => execFileSync(process.execPath, [path.join(ROOT, 'src/migrer_sqlite.js'), file], { env, stdio: 'pipe' }), /contient déjà/); // pas d'écrasement sans --force

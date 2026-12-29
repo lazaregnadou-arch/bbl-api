@@ -84,17 +84,24 @@ function bindState(st) { S = st; PRODUCTS = (S && S.products && S.products.lengt
 var MOTIFS = ['Canette percée', 'Fuite de liquide', 'Emballage endommagé', 'Produit périmé', 'Produit déformé', 'Défaut de fabrication', 'Détérioration pendant le transport', 'Détérioration pendant le stockage', 'Autre motif'];
 var DEC = { retour: 'Retour au dépôt', remplacement: 'Remplacement des produits', expertise: 'Maintien en quarantaine pour expertise', regul: 'Régularisation d’inventaire', destruction: 'Destruction ou mise au rebut' };
 var MGR_NAME = 'Manager BBL — Manager national';
-var T_ADJ = 'Ajustement d’inventaire', T_DEFOUT = 'Sortie de produits défectueux', T_DESTR = 'Destruction / mise au rebut', T_REGUL = 'Régularisation d’inventaire (défectueux)', T_RET = 'Retour de produits', T_ENTRY = 'Entrée en stock (usine / fournisseur)';
+var T_ADJ = 'Ajustement d’inventaire', T_DEFOUT = 'Sortie de produits défectueux', T_DESTR = 'Destruction / mise au rebut', T_REGUL = 'Régularisation d’inventaire (défectueux)', T_RET = 'Retour de produits', T_ENTRY = 'Entrée en stock (usine / fournisseur)', T_BACK = 'Retour du commercial à sa structure';
 
 /* ---------- Helpers de lecture ---------- */
 var org = function (id) { return (S.orgs || []).find(function (o) { return o.id === id; }); };
 var user = function (id) { return (S.users || []).find(function (u) { return u.id === id; }); };
 var pdv = function (id) { return (S.pdvs || []).find(function (p) { return p.id === id; }); };
-var uname = function (id) { var u = user(id); return u ? u.name : (id || '—'); };
+var uname = function (id) { var u = user(id); return u ? u.name : String(id || '').indexOf('dir:') === 0 ? shortName(id.slice(4)) + ' (en direct)' : (id || '—'); };
 var isPdvLoc = function (l) { return typeof l === 'string' && l.indexOf('pdv') === 0; };
-var kindOf = function (l) { return l === 'dir' ? 'BBL' : l === 'ext' ? 'Fournisseur' : l.indexOf('com:') === 0 ? 'Commercial' : l.indexOf('gst:') === 0 ? 'Gestionnaire' : l.indexOf('org:') === 0 ? ((org(l.slice(4)) || {}).type || 'Acteur') : 'PDV'; };
+/* stock propre d'un commercial de structure : 'cdi:<id>'. Tant que sa structure ne lui a jamais confié de stock (own absent), il vend sur celui de sa structure. */
+var isCdiLoc = function (l) { return typeof l === 'string' && l.indexOf('cdi:') === 0; };
+var cdiLoc = function (u) { return !u ? null : u.own ? 'cdi:' + u.id : 'org:' + u.org; };
+/* stock d'où part une vente (le vendeur, pour l'argent et les commissions, reste la structure) */
+var saleLoc = function (s) { return s.loc || s.seller; };
+/* stocks d'une structure : le sien, puis ceux confiés à ses commerciaux */
+function orgLocs(oid) { return ['org:' + oid].concat((S.users || []).filter(function (u) { return u.role === 'CDI' && u.org === oid && u.own && (u.status !== 'inactif' || totalUnits('cdi:' + u.id) > 0); }).map(function (u) { return 'cdi:' + u.id; })); }
+var kindOf = function (l) { return l === 'dir' ? 'BBL' : l === 'ext' ? 'Fournisseur' : l.indexOf('com:') === 0 ? 'Commercial' : l.indexOf('gst:') === 0 ? 'Gestionnaire' : isCdiLoc(l) ? 'Commercial de structure' : l.indexOf('org:') === 0 ? ((org(l.slice(4)) || {}).type || 'Acteur') : 'PDV'; };
 var locName = function (l) { if (l === 'dir') return 'Dépôt BBL'; if (l === 'ext') return 'Usine / fournisseur'; if (!l) return '—';
-  if (l.indexOf('com:') === 0) return 'Stock ' + uname(l.slice(4)); if (l.indexOf('gst:') === 0) return 'Stock gestionnaire ' + uname(l.slice(4)); if (l.indexOf('org:') === 0) { var o = org(l.slice(4)); return o ? o.name : l.slice(4); } var p = pdv(l); return p ? p.name : l; };
+  if (l.indexOf('com:') === 0) return 'Stock ' + uname(l.slice(4)); if (l.indexOf('gst:') === 0) return 'Stock gestionnaire ' + uname(l.slice(4)); if (isCdiLoc(l)) return 'Stock ' + uname(l.slice(4)); if (l.indexOf('org:') === 0) { var o = org(l.slice(4)); return o ? o.name : l.slice(4); } var p = pdv(l); return p ? p.name : l; };
 var shortName = function (o) { var x = org(o); if (!x) return o || '—'; return x.name.split(' — ')[1] || x.name; };
 var stockOf = function (loc) { return (S.stock || {})[loc] || {}; };
 var qOf = function (key, loc, sku) { return ((S[key] || {})[loc] || {})[sku] || 0; };
@@ -136,7 +143,7 @@ function bucket(key, loc, sku, u, refId, why, strict) {
 var sub = function (St, key, loc, sku, u) { bucket(key, loc, sku, u); }; // compatibilité
 
 /* ---------- Notifications et journal ---------- */
-var notifKey = function (loc) { if (!loc) return 'mgr'; if (loc === 'dir' || loc === 'ext') return 'mgr'; if (loc.indexOf('com:') === 0 || loc.indexOf('gst:') === 0) return loc.slice(4); return loc; };
+var notifKey = function (loc) { if (!loc) return 'mgr'; if (loc === 'dir' || loc === 'ext') return 'mgr'; if (loc.indexOf('com:') === 0 || loc.indexOf('gst:') === 0 || isCdiLoc(loc)) return loc.slice(4); return loc; };
 function notify(to, title, body) { if (SEEDING) return; S.notifs.unshift({ id: ref('N'), to: to, ts: now(), title: title, body: body, read: false }); if (S.notifs.length > 3000) S.notifs.length = 3000; }
 var unread = function (to) { return S.notifs.filter(function (n) { return n.to === to && !n.read; }).length; };
 function audit(what) { if (SEEDING) return; S.audit.unshift({ ts: now(), who: who(), role: ACTOR ? ACTOR.role : 'système', what: what }); if (S.audit.length > 20000) S.audit.length = 20000; }
@@ -150,7 +157,7 @@ function newMove(o) {
   S.moves.push(m);
   // un envoi depuis le stock d'une gestionnaire est validé par elle (pas par le DCM)
   // une entrée en stock est validée par le DG ou le DCM ; une demande au Dépôt BBL par la gestionnaire senior (ou le DCM) ; un envoi décidé par l'expéditrice n'a personne à prévenir ici
-  (o.decided ? [] : m.type === T_ENTRY ? ['mgr', 'dg'] : m.type === T_ADJ ? ['mgr'] : o.from && o.from.indexOf('gst:') === 0 ? [o.from.slice(4)] : o.from === 'dir' ? ['mgr', 'gsenior'] : ['mgr'])
+  (o.decided ? [] : m.type === T_ENTRY ? ['mgr', 'dg'] : m.type === T_ADJ ? ['mgr'] : o.from && o.from.indexOf('gst:') === 0 ? [o.from.slice(4)] : isCdiLoc(o.to) ? [o.from] : o.from === 'dir' ? ['mgr', 'gsenior'] : ['mgr'])
     .forEach(function (k) { notify(k, m.type === T_ENTRY ? 'Entrée de stock à valider' : 'Nouveau mouvement à valider', m.type + ' · ' + m.id + (m.urgent ? ' · URGENT' : '')); });
   audit('Demande de mouvement ' + m.id + ' (' + m.type + ')');
   return m;
@@ -158,7 +165,7 @@ function newMove(o) {
 /* remise directe (circuit du 27/12/2026) : Dépôt BBL → gestionnaire → commerciaux, partenaires, distributeurs.
    Une fois l'envoi décidé, le stock est réservé chez l'expéditrice ; il n'est débité (et le destinataire crédité) qu'à la
    confirmation de la réception physique. Le destinataire confirme la totalité ou rejette avec un motif : jamais d'écart. */
-function isHand(m) { if (m.sale || m.def || m.order || m.type === T_ADJ) return false; var g = m.from.indexOf('gst:') === 0;
+function isHand(m) { if (m.sale || m.def || m.order || m.type === T_ADJ) return false; if (isCdiLoc(m.to) || isCdiLoc(m.from)) return true; var g = m.from.indexOf('gst:') === 0;
   return (g && m.to === 'dir') || ((g || m.from === 'dir') && /^(gst|com|org):/.test(m.to)); }
 var handWait = function (m) { return !!m.hand && m.status === 'approuvé'; };
 /* personnes à prévenir pour un stock ; le Dépôt BBL est suivi par le DCM et par la gestionnaire senior */
@@ -166,12 +173,13 @@ function notifyLoc(loc, title, body, skip) { (loc === 'dir' ? ['mgr', 'gsenior']
 var linesText = function (m) { return m.lines.map(function (l) { return P(l.sku).short + ' ' + packs(l.units, l.sku); }).join(', '); };
 var actorKey1 = function () { return ACTOR ? notifKeysOf(ACTOR)[0] : null; };
 function unreserve(m) { m.lines.forEach(function (l) { bucket('res', m.from, l.sku, -l.units, m.id, 'Fin de réservation'); }); }
-function confirmHand(m) {
+function confirmHand(m, got) {
   must(handWait(m), 'Ce mouvement n’attend plus de confirmation (statut : ' + m.status + ').');
   m.lines.forEach(function (l) { must((stockOf(m.from)[l.sku] || 0) >= l.units, 'Stock physique insuffisant chez l’expéditeur pour ' + P(l.sku).short + '.'); });
   m.lines.forEach(function (l) { addStock(m.from, l.sku, -l.units, m.id, 'Remise confirmée'); }); unreserve(m);
-  m.status = 'en transit'; m.shipTs = now(); receiveMove(m, m.lines.map(function (l) { return l.units; }));
-  notifyLoc(m.from, 'Réception confirmée', m.id + ' · ' + locName(m.to) + ' · ' + linesText(m), actorKey1());
+  m.status = 'en transit'; m.shipTs = now(); var gap = receiveMove(m, got || m.lines.map(function (l) { return l.units; }));
+  if (isCdiLoc(m.to)) user(m.to.slice(4)).own = true;
+  notifyLoc(m.from, gap ? 'Réception confirmée avec écart' : 'Réception confirmée', m.id + ' · ' + locName(m.to) + ' · ' + linesText(m), actorKey1()); return gap;
 }
 /* fin d'une remise non confirmée : rejet par le destinataire ou annulation par l'expéditrice ; le stock redevient disponible */
 function dropHand(m, reason, cancelled) {
@@ -190,7 +198,7 @@ function checkLines(lines, allowZero) {
     must(l.units <= 10000000, 'Quantité anormalement élevée pour ' + P(l.sku).short + '.');
   });
 }
-function locExists(l) { if (l === 'dir' || l === 'ext') return true; if (l.indexOf('com:') === 0) return !!user(l.slice(4)); if (l.indexOf('gst:') === 0) { var g = user(l.slice(4)); return !!g && g.role === 'GEST' && g.status !== 'inactif'; } if (l.indexOf('org:') === 0) return !!org(l.slice(4)); return !!pdv(l); }
+function locExists(l) { if (l === 'dir' || l === 'ext') return true; if (l.indexOf('com:') === 0) return !!user(l.slice(4)); if (l.indexOf('gst:') === 0) { var g = user(l.slice(4)); return !!g && g.role === 'GEST' && g.status !== 'inactif'; } if (isCdiLoc(l)) { var c = user(l.slice(4)); return !!c && c.role === 'CDI'; } if (l.indexOf('org:') === 0) return !!org(l.slice(4)); return !!pdv(l); }
 /* demande validée par le moteur : contrôles de cohérence AVANT création */
 function requestMove(o) {
   must(o.from && o.to && locExists(o.from) && locExists(o.to), 'Expéditeur ou destinataire inconnu.');
@@ -204,7 +212,7 @@ function requestMove(o) {
 }
 function approveMove(m, how) {
   must(m && m.status === 'en attente', 'Ce mouvement n’est plus en attente (statut : ' + (m ? m.status : '?') + '). Rafraîchissez l’écran.');
-  var mg = ACTOR && ['manager', 'gest', 'gsenior', 'dg'].indexOf(ACTOR.role) >= 0 ? (ACTOR.name || (ACTOR.role === 'gest' ? uname(ACTOR.ref) : MGR_NAME)) : MGR_NAME;
+  var mg = m.closing ? 'Système' : ACTOR && (['manager', 'gest', 'gsenior', 'dg'].indexOf(ACTOR.role) >= 0 || isCdiLoc(m.from) || isCdiLoc(m.to)) ? (ACTOR.name || (ACTOR.role === 'gest' ? uname(ACTOR.ref) : MGR_NAME)) : MGR_NAME;
   if (m.type === T_ADJ) {
     m.lines.forEach(function (l) { var cur = stockOf(m.from)[l.sku] || 0, res = qOf('res', m.from, l.sku);
       must(l.counted >= res, P(l.sku).short + ' : quantité comptée (' + packs(l.counted, l.sku) + ') inférieure au stock réservé (' + packs(res, l.sku) + '). Traitez d’abord les mouvements réservés.'); l.applied = l.counted - cur; });
@@ -468,7 +476,7 @@ var saleOpen = function (s) { return s.paid == null ? 0 : Math.max(0, s.amount -
 function canCollect(a, s) {
   if (a.role === 'commercial') return s.seller === 'com:' + a.ref || (pdv(s.buyer) || {}).com === a.ref;
   if (a.role === 'distributeur' || a.role === 'partenaire') return s.seller === 'org:' + a.ref;
-  if (a.role === 'cdi') return s.seller === actorLoc(a) && s.agent === a.ref; return false;
+  if (a.role === 'cdi') return s.seller === sellerLoc(a) && s.agent === a.ref; return false;
 }
 /* dettes par PDV et par vendeur : [{ pdv, seller, due, wait, open, since }], la plus élevée d'abord */
 function pdvDebts(filter) {
@@ -524,7 +532,7 @@ var openDemands = function (filter) { return S.orders.filter(function (o) { retu
 function canDemand(a, o) { // mêmes acteurs que pour la vente
   if (a.role === 'commercial') return o.seller === 'com:' + a.ref || (o.seller.indexOf('org:') === 0 && (pdv(o.pdv) || {}).com === a.ref);
   if (a.role === 'distributeur' || a.role === 'partenaire') return o.seller === 'org:' + a.ref;
-  if (a.role === 'cdi') return o.seller === actorLoc(a) && o.by === a.ref; return false;
+  if (a.role === 'cdi') return o.seller === sellerLoc(a) && o.by === a.ref; return false;
 }
 var demandLines = function (L) { return (L || []).map(function (l) { return { sku: l.sku, units: intOf(l.packs) * P(l.sku).upp }; }).filter(function (l) { return l.units !== 0; }); };
 function addDemand(seller, x, lines, a, visit, ts) {
@@ -533,14 +541,14 @@ function addDemand(seller, x, lines, a, visit, ts) {
   var t = x.name + ' · ' + demandText(o); ['mgr', sellerKey(seller)].forEach(function (k) { if (k !== o.by) notify(k, 'Demande client en attente de stock', t); }); audit('Demande ' + o.id + ' en attente de stock : ' + t); return o;
 }
 var demandText = function (o) { return o.lines.map(function (l) { return P(l.sku).short + ' ' + packs(l.units, l.sku); }).join(', '); };
-/* ce qui peut être livré maintenant, en packs entiers */
-function demandServable(o) { return o.lines.map(function (l) { var u = P(l.sku).upp; return { sku: l.sku, units: Math.min(l.units, Math.max(0, Math.floor(availRaw(o.seller, l.sku) / u) * u)) }; }).filter(function (l) { return l.units > 0; }); }
+/* ce qui peut être livré maintenant, en packs entiers ; a : celui qui livre (un commercial de structure livre avec son propre stock s'il en a un) */
+function demandServable(o, a) { var from = a && a.role === 'cdi' ? cdiLoc(user(a.ref)) : o.seller; return o.lines.map(function (l) { var u = P(l.sku).upp; return { sku: l.sku, units: Math.min(l.units, Math.max(0, Math.floor(availRaw(from, l.sku) / u) * u)) }; }).filter(function (l) { return l.units > 0; }); }
 /* livraison refusée par le DCM : la vente est annulée, le client attend toujours */
 function reopenDemand(o, m) { m.lines.forEach(function (l) { var k = o.lines.find(function (z) { return z.sku === l.sku; }); if (k) k.units += l.units; else o.lines.push({ sku: l.sku, units: l.units }); });
   if (o.status === 'servie') o.status = T_WAIT; notify(o.by, 'Livraison refusée : demande remise en attente', o.id + ' · ' + m.reason); }
 /* stock reçu : prévenir le vendeur et celui qui a noté la demande */
-function demandsReady(loc, lines) { var L = openDemands(function (o) { return o.seller === loc && o.lines.some(function (l) { return lines.some(function (z) { return z.sku === l.sku && z.received > 0; }); }); }); if (!L.length) return;
-  var to = [sellerKey(loc)].concat(L.map(function (o) { return o.by; })); to.filter(function (k, i) { return to.indexOf(k) === i; }).forEach(function (k) { notify(k, 'Stock reçu : demandes clients à servir', L.length + ' demande(s) en attente · ' + locName(loc)); }); }
+function demandsReady(loc, lines) { var L = openDemands(function (o) { return (isCdiLoc(loc) ? o.by === loc.slice(4) : o.seller === loc) && o.lines.some(function (l) { return lines.some(function (z) { return z.sku === l.sku && z.received > 0; }); }); }); if (!L.length) return;
+  var to = [notifKey(loc)].concat(L.map(function (o) { return o.by; })); to.filter(function (k, i) { return to.indexOf(k) === i; }).forEach(function (k) { notify(k, 'Stock reçu : demandes clients à servir', L.length + ' demande(s) en attente · ' + locName(loc)); }); }
 /* réduit une vente (quantités non livrées et constatées en perte) */
 function adjustSale(s, missing, why) {
   s.lines.forEach(function (l) { if (missing[l.sku]) l.units = Math.max(0, l.units - missing[l.sku]); });
@@ -585,7 +593,7 @@ var cashVers = function () { return S.versements.filter(function (v) { return v.
 var dueOf = function (o) { return S.sales.filter(function (s) { return s.seller === 'org:' + o && s.status !== 'soldée'; }).reduce(function (a, s) { return a + s.amount - s.reversed; }, 0); };
 var overdueOf = function (o) { return S.sales.filter(function (s) { return s.seller === 'org:' + o && s.status !== 'soldée' && now() - s.ts > S.params.retardDays * DAY; }).reduce(function (a, s) { return a + s.amount - s.reversed; }, 0); };
 var pendingVersOf = function (o) { return S.versements.filter(function (v) { return v.org === o && v.status === 'à confirmer'; }).reduce(function (a, v) { return a + v.amount; }, 0); };
-var confiedOf = function (o) { var st = stockOf('org:' + o); return Object.keys(st).reduce(function (a, k) { return a + st[k] / P(k).upp * cessPrice(o, k); }, 0); };
+var confiedOf = function (o) { return orgLocs(o).reduce(function (t, l) { var st = stockOf(l); return Object.keys(st).reduce(function (a, k) { return a + st[k] / P(k).upp * cessPrice(o, k); }, t); }, 0); }; // stock confié à ses commerciaux compris
 var commSum = function (b, filt) { return S.comm.filter(function (c) { return c.ben === b && (!filt || filt(c)); }).reduce(function (a, c) { return a + c.amount; }, 0); };
 function recoveryRate(o, days) { days = days || 30; var t = now(); var sold = S.sales.filter(function (s) { return (!o || s.seller === 'org:' + o) && s.seller.indexOf('org:') === 0 && t - s.ts < days * DAY && t - s.ts > 3 * DAY; });
   var a = sold.reduce(function (x, s) { return x + s.amount; }, 0), r = sold.reduce(function (x, s) { return x + s.reversed; }, 0); return pct(r, a); }
@@ -610,7 +618,7 @@ var evo = function (a, b) { return b ? Math.round((a - b) / b * 1000) / 10 : nul
 function pdvStatus(p) { if (!p.firstSale) return 'Créé'; var t = now(); if (p.reactivated && t - p.reactivated < 30 * DAY) return 'Réactivé';
   if (t - p.firstSale < 30 * DAY) return 'Nouveau actif'; return t - (p.lastSale || 0) <= KA * DAY ? 'Actif' : 'Inactif'; }
 var isActive = function (p) { return ['Actif', 'Nouveau actif', 'Réactivé'].indexOf(pdvStatus(p)) >= 0; };
-function vmj(loc, sku) { var t = now(); return S.sales.filter(function (s) { return s.seller === loc && t - s.ts < 28 * DAY; }).reduce(function (a, s) { return a + s.lines.filter(function (l) { return l.sku === sku; }).reduce(function (b, l) { return b + l.units; }, 0); }, 0) / 28; }
+function vmj(loc, sku) { var t = now(); return S.sales.filter(function (s) { return saleLoc(s) === loc && t - s.ts < 28 * DAY; }).reduce(function (a, s) { return a + s.lines.filter(function (l) { return l.sku === sku; }).reduce(function (b, l) { return b + l.units; }, 0); }, 0) / 28; }
 function coverage(loc, sku) { var v = vmj(loc, sku); return v ? Math.round((stockOf(loc)[sku] || 0) / v) : null; }
 function kpis(filter, days) {
   days = days || 30; var t = now(), from = t - days * DAY;
@@ -664,7 +672,7 @@ function blankState70(demo) {
     orgs: [{ id: 'dir', type: 'BBL', name: 'BBL Energy — Dépôt Yopougon', city: 'Abidjan' }],
     contracts: [], attachHist: [], users: [{ id: 'mgr1', name: 'Manager national', role: 'MGR', org: 'dir' }],
     stock: { dir: {} }, transit: [], supplies: [], pdvs: [], visits: [], sales: [], versements: [], comm: [], payments: [], alerts: [], returns: [], audit: [], notifs: [], targets: {},
-    moves: [], res: {}, quar: {}, defst: {}, lit: {}, defects: [], losses: [], avoirs: [], orders: [], ledger: [], cancelled: [], anomalies: [], recouv: [], suivi: [], biz: [], bizLog: [], absences: [] };
+    moves: [], res: {}, quar: {}, defst: {}, lit: {}, defects: [], losses: [], avoirs: [], orders: [], ledger: [], cancelled: [], anomalies: [], recouv: [], suivi: [], biz: [], bizLog: [], absences: [], acctReqs: [] };
 }
 function migrate(st) {
   if (!st || typeof st !== 'object') return null;
@@ -821,14 +829,16 @@ function seedV5(t) {
 /* ============ Droits par profil ============ */
 /* acteur : { role: manager | commercial | distributeur | partenaire | pdv | cdi, ref: identifiant métier, name } */
 function actorLoc(a) { if (!a) return null; if (a.role === 'manager' || a.role === 'gsenior') return 'dir'; if (a.role === 'commercial') return 'com:' + a.ref; if (a.role === 'gest') return 'gst:' + a.ref; if (a.role === 'distributeur' || a.role === 'partenaire') return 'org:' + a.ref;
-  if (a.role === 'cdi') { var u = user(a.ref); return u ? 'org:' + u.org : null; } if (a.role === 'pdv') return a.ref; return null; }
+  if (a.role === 'cdi') return 'cdi:' + a.ref; if (a.role === 'pdv') return a.ref; return null; }
+/* vendeur au nom de qui l'acteur vend et encaisse : un commercial de structure vend pour sa structure */
+function sellerLoc(a) { if (a && a.role === 'cdi') { var u = user(a.ref); return u ? 'org:' + u.org : null; } return actorLoc(a); }
 var NATIONAL_NAMES = { dg: 'Directeur Général', daf: 'DAF', rcom: 'Directrice Communication', gsenior: 'Gestionnaire Senior', gest: 'Gestionnaire', system: 'Système (planificateur)' };
 function actorName(a) { if (!a) return 'Système'; if (a.role === 'manager') return a.name || MGR_NAME; if (NATIONAL_NAMES[a.role]) return (user(a.ref) || {}).name || NATIONAL_NAMES[a.role]; if (a.role === 'commercial' || a.role === 'cdi') return uname(a.ref) + (a.role === 'cdi' ? ' (commercial interne)' : '');
   if (a.role === 'pdv') return ((pdv(a.ref) || {}).name || a.ref) + ' (PDV)'; return (org(a.ref) || {}).name || a.ref; }
 function needRole(a, roles) { must(a && roles.indexOf(a.role) >= 0, 'Action non autorisée pour votre profil.'); }
 var isMgr = function (a) { return a && a.role === 'manager'; };
 /* un acteur peut agir sur un emplacement de stock s'il en est le détenteur (le manager et la gestionnaire senior agissent pour le dépôt) */
-function ownsLoc(a, loc) { return actorLoc(a) === loc && a.role !== 'cdi'; }
+function ownsLoc(a, loc) { return actorLoc(a) === loc; }
 function orgOfActor(a) { if (a.role === 'distributeur' || a.role === 'partenaire') return org(a.ref); if (a.role === 'cdi') { var u = user(a.ref); return u ? org(u.org) : null; } return null; }
 
 /* ============ Commandes (seul point d'entrée des modifications) ============ */
@@ -837,8 +847,9 @@ var str = function (v, max) { return String(v == null ? '' : v).trim().slice(0, 
 var mv = function (id) { var m = S.moves.find(function (x) { return x.id === id; }); must(m, 'Mouvement introuvable (il a peut-être été modifié par un autre utilisateur).'); return m; };
 
 /* qui décide d'un mouvement en attente : DCM (tout), DG (entrées en stock), gestionnaire et gestionnaire senior (sorties de leur stock) */
-var MV_DECIDE = ['manager', 'gest', 'gsenior', 'dg'];
-function canDecide(a, m) { return a.role === 'manager' || (a.role === 'dg' ? m.type === T_ENTRY : (a.role === 'gest' || a.role === 'gsenior') && m.from === actorLoc(a) && m.type !== T_ADJ); }
+/* les échanges de stock entre une structure et ses commerciaux ne regardent qu'elle : ni le DCM ni les gestionnaires ne les valident */
+var MV_DECIDE = ['manager', 'gest', 'gsenior', 'dg', 'distributeur', 'partenaire'];
+function canDecide(a, m) { if (isCdiLoc(m.to) && m.type !== T_ADJ) return (a.role === 'distributeur' || a.role === 'partenaire') && m.from === actorLoc(a); return a.role === 'manager' || (a.role === 'dg' ? m.type === T_ENTRY : (a.role === 'gest' || a.role === 'gsenior') && m.from === actorLoc(a) && m.type !== T_ADJ); }
 function mustDecide(a, m, msg) { must(canDecide(a, m), a.role === 'gest' ? msg : 'Action non autorisée pour votre profil : ' + (a.role === 'dg' ? 'le DG valide les entrées en stock.' : m.type === T_ENTRY ? 'une entrée en stock est validée par le DG ou le DCM.' : 'vous ne traitez que les sorties du Dépôt BBL.')); }
 var CMD = {
   /* ----- mouvements ----- */
@@ -848,10 +859,13 @@ var CMD = {
     else if (type === 'Approvisionnement') { /* avant le contrôle « depuis le dépôt » : l'expéditeur est fixé ici par le moteur, jamais par l'écran */
       must(ownsLoc(a, to) || isMgr(a), 'Vous ne pouvez demander un approvisionnement que pour votre propre stock.');
       // circuit : Dépôt BBL → gestionnaire → commerciaux, distributeurs et partenaires de son portefeuille
-      var sup = suppliersOf(to); if (!sup.length) from = 'dir'; else { if (sup.indexOf(from) < 0) from = sup[0]; } type = null; }
+      var sup = suppliersOf(to); if (!sup.length) { must(!isCdiLoc(to), 'Structure de rattachement introuvable.'); from = 'dir'; } else { if (sup.indexOf(from) < 0) from = sup[0]; } type = null; }
     else if (from === 'dir') { needRole(a, ['manager', 'gsenior']); must(a.role !== 'gsenior' || type === T_ADJ || /^gst:/.test(to || ''), 'La gestionnaire senior approvisionne les comptes gestionnaires.'); }
     else must(ownsLoc(a, from) || (isMgr(a) && type === T_ADJ), 'Vous ne pouvez demander un mouvement que depuis votre propre stock.');
     if (type === T_ADJ) { to = from; }
+    var toCdi = isCdiLoc(to) && to !== from ? user(to.slice(4)) : null, back = isCdiLoc(from) && to !== from ? user(from.slice(4)) : null;
+    if (toCdi) { must(toCdi.role === 'CDI' && from === 'org:' + toCdi.org, 'Le stock d’un commercial de structure lui est confié par sa structure uniquement.'); must(toCdi.status === 'actif' || !toCdi.status, toCdi.status === 'suppression' ? 'Suppression en cours : ce commercial ne peut plus recevoir de stock.' : 'Ce commercial n’est pas actif.'); }
+    if (back) { must(to === 'org:' + back.org, 'Vous ne pouvez rendre du stock qu’à votre structure.'); type = T_BACK; }
     if (type !== T_ADJ && from && from.indexOf('gst:') === 0 && to !== 'dir') must(clientsOf(from).indexOf(to) >= 0, 'Ce destinataire n’est pas dans votre portefeuille.');
     if (type !== T_ADJ && from && from.indexOf('com:') === 0 && to && to.indexOf('org:') === 0) must((org(to.slice(4)) || {}).com === from.slice(4), 'Ce destinataire n’est pas rattaché à votre portefeuille.');
     if (type !== T_ADJ && from && from.indexOf('org:') === 0 && to && to.indexOf('org:') === 0) must(false, 'Un partenaire ou un distributeur ne peut pas livrer une autre structure : passez par BBL Energy.');
@@ -862,15 +876,15 @@ var CMD = {
       must(lines.length, 'Aucun écart avec le stock système : rien à ajuster.');
       must(str(p.note), 'Le motif de l’ajustement est obligatoire.');
     } else lines = (p.lines || []).map(function (l) { return { sku: l.sku, units: intOf(l.units) }; }).filter(function (l) { return l.units; });
-    var o = to && to.indexOf('org:') === 0 ? to.slice(4) : null;
+    var o = to && to.indexOf('org:') === 0 && !back ? to.slice(4) : null;
     // l'expéditrice qui envoie depuis son propre stock décide elle-même : réservation immédiate, le destinataire confirme la réception
-    var own = (a.role === 'gest' || a.role === 'gsenior') && from === actorLoc(a) && type !== T_ADJ;
+    var own = (a.role === 'gest' || a.role === 'gsenior' || back || (toCdi && a.role !== 'cdi')) && from === actorLoc(a) && type !== T_ADJ;
     var m = requestMove({ decided: own, type: type || (kindOf(from) + ' → ' + kindOf(to)), from: from, to: to, lines: lines, urgent: !!p.urgent, note: str(p.note, 300), docRef: str(p.docRef, 80), noStock: type === T_ADJ,
       price: o && type !== T_ADJ && type !== T_RET ? Object.fromEntries(lines.map(function (l) { return [l.sku, cessPrice(o, l.sku)]; })) : null });
-    if (own) { approveMove(m, 'Envoi décidé par ' + (a.role === 'gest' ? 'la gestionnaire' : 'la gestionnaire senior')); return { id: m.id, msg: 'Envoi ' + m.id + ' enregistré : stock réservé, en attente de confirmation par ' + locName(to) }; }
-    return { id: m.id, msg: (type === T_ENTRY ? 'Entrée ' : 'Demande ') + m.id + ' envoyée — en attente de validation ' + (type === T_ENTRY ? 'du DG ou du DCM' : from.indexOf('gst:') === 0 && type !== T_ADJ ? 'de votre gestionnaire (' + uname(from.slice(4)) + ')' : from === 'dir' && type !== T_ADJ ? 'de la gestionnaire senior ou du DCM' : 'du manager BBL') };
+    if (own) { approveMove(m, 'Envoi décidé par ' + (back ? 'le commercial' : toCdi ? 'la structure' : a.role === 'gest' ? 'la gestionnaire' : 'la gestionnaire senior')); return { id: m.id, msg: 'Envoi ' + m.id + ' enregistré : stock réservé, en attente de confirmation par ' + locName(to) }; }
+    return { id: m.id, msg: (type === T_ENTRY ? 'Entrée ' : 'Demande ') + m.id + ' envoyée — en attente de validation ' + (type === T_ENTRY ? 'du DG ou du DCM' : toCdi ? 'de votre structure' : from.indexOf('gst:') === 0 && type !== T_ADJ ? 'de votre gestionnaire (' + uname(from.slice(4)) + ')' : from === 'dir' && type !== T_ADJ ? 'de la gestionnaire senior ou du DCM' : 'du manager BBL') };
   },
-  mvCancel: function (p, a) { var m = mv(p.id); must(isMgr(a) || ownsLoc(a, m.from) || ownsLoc(a, m.to), 'Seul le demandeur peut annuler sa demande.');
+  mvCancel: function (p, a) { var m = mv(p.id); must(isMgr(a) || ownsLoc(a, m.from) || ownsLoc(a, m.to), 'Seul le demandeur peut annuler sa demande.'); must(!m.closing, CLOSING_MSG);
     if (handWait(m)) { must(isMgr(a) || ownsLoc(a, m.from), 'Seul l’expéditeur peut annuler cet envoi : rejetez la réception.'); dropHand(m, str(p.reason) || 'Annulé par l’expéditeur', true); return { msg: 'Envoi ' + m.id + ' annulé : stock de nouveau disponible' }; }
     refuseMove(m, str(p.reason) || 'Annulée par le demandeur', true); return { msg: 'Demande ' + m.id + ' annulée' }; },
   mvApprove: function (p, a) { needRole(a, MV_DECIDE); var m = mv(p.id); mustDecide(a, m, 'Vous ne validez que les envois depuis votre propre stock.'); approveMove(m); return { msg: m.id + (m.type === T_ENTRY ? ' validé : stock crédité' : ' approuvé') + (m.type === T_ENTRY ? '' : m.hand ? ' : stock réservé, le destinataire doit confirmer la réception' : m.status === 'approuvé' ? ' : stock réservé, l’expéditeur peut préparer l’envoi' : m.status === 'en transit' ? ' : à réceptionner au dépôt' : ' et appliqué') }; },
@@ -884,18 +898,18 @@ var CMD = {
     return { msg: ok + ' mouvement(s) approuvé(s)' + (ko.length ? ' · ' + ko.length + ' bloqué(s) : ' + ko.join(' | ') : ''), ko: ko }; },
   mvShip: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.from) || (isMgr(a) && m.from === 'dir'), 'Seul le détenteur du stock expéditeur peut expédier.'); shipMove(m); return { msg: m.id + ' expédié : stock débité, marchandise en transit' }; },
   /* remise directe : le destinataire rejette la réception physique (motif obligatoire), l'expéditrice reprend l'envoi */
-  mvDecline: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.to), 'Seul le destinataire peut rejeter la réception.'); dropHand(m, p.reason, false); return { msg: 'Réception rejetée : ' + locName(m.from) + ' est prévenu, aucun stock n’a changé de compte' }; },
+  mvDecline: function (p, a) { var m = mv(p.id); must(ownsLoc(a, m.to), 'Seul le destinataire peut rejeter la réception.'); must(!m.closing, CLOSING_MSG); dropHand(m, p.reason, false); return { msg: 'Réception rejetée : ' + locName(m.from) + ' est prévenu, aucun stock n’a changé de compte' }; },
   mvReceive: function (p, a) { var m = mv(p.id);
     if (m.hand && m.status !== 'en transit') { must(ownsLoc(a, m.to), 'Seul le destinataire peut confirmer la réception.');
-      must(p.got === undefined || (Array.isArray(p.got) && p.got.length === m.lines.length && p.got.every(function (g, i) { return intOf(g) === m.lines[i].units; })), 'La quantité reçue est différente de la quantité envoyée : rejetez la réception, l’expéditeur refera l’envoi.');
-      confirmHand(m); resolveAlerts(m.to, m.lines.map(function (l) { return l.sku; }), 'réception'); return { msg: 'Réception confirmée : ' + linesText(m) + ' ajouté(s) à votre stock' }; }
+      must(m.closing || p.got === undefined || (Array.isArray(p.got) && p.got.length === m.lines.length && p.got.every(function (g, i) { return intOf(g) === m.lines[i].units; })), 'La quantité reçue est différente de la quantité envoyée : rejetez la réception, l’expéditeur refera l’envoi.');
+      var hgap = confirmHand(m, m.closing && Array.isArray(p.got) ? p.got.map(intOf) : null); resolveAlerts(m.to, m.lines.map(function (l) { return l.sku; }), 'réception'); return { msg: hgap ? 'Réception confirmée avec un écart : seules les quantités reçues sont ajoutées à votre stock, le DCM tranche l’écart' : 'Réception confirmée : ' + linesText(m) + ' ajouté(s) à votre stock' }; }
     var okRole = ownsLoc(a, m.to) || (isMgr(a) && m.to === 'dir') || (isPdvLoc(m.to) && !(pdv(m.to) || {}).connected && ownsLoc(a, m.from));
     must(okRole, 'Seul le destinataire peut confirmer la réception.');
     var got = (p.got || []).map(intOf); var gap = receiveMove(m, got); resolveAlerts(m.to, m.lines.map(function (l) { return l.sku; }), 'réception');
     return { msg: gap ? 'Écart constaté : dossier de litige ouvert chez le manager' : 'Réception confirmée : stock mis à jour, mouvement clôturé' }; },
   litResolve: function (p, a) { needRole(a, ['manager']); var m = mv(p.id); resolveLitige(m, p.how); return { msg: p.how === 'perte' ? 'Écart constaté en perte — litige clôturé' : 'Quantité retrouvée créditée — litige clôturé' }; },
   /* ----- défectueux ----- */
-  defDeclare: function (p, a) { must(ownsLoc(a, p.loc) || (isMgr(a) && p.loc === 'dir'), 'Vous ne pouvez déclarer que des produits de votre propre stock.');
+  defDeclare: function (p, a) { must(a.role !== 'cdi', 'Rapportez ces produits à votre structure : c’est elle qui les déclare.'); must(ownsLoc(a, p.loc) || (isMgr(a) && p.loc === 'dir'), 'Vous ne pouvez déclarer que des produits de votre propre stock.');
     var d = declareDefect({ sku: p.sku, units: intOf(p.packs) * P(p.sku).upp, lot: p.lot, loc: p.loc, motif: p.motif, photo: !!(p.photo || p.photoId), photoId: p.photoId, obs: p.obs, place: p.place, origin: p.origin });
     return { id: d.id, msg: d.id + ' : ' + fmtN(d.units / PK) + ' pk placés en quarantaine — manager notifié' }; },
   defDecide: function (p, a) { needRole(a, ['manager']); var d = S.defects.find(function (x) { return x.id === p.id; }); must(d, 'Déclaration introuvable.'); decideDefect(d, p.dec, !!p.avoir); return { msg: 'Décision enregistrée : ' + DEC[p.dec] }; },
@@ -904,16 +918,17 @@ var CMD = {
     needRole(a, ['distributeur', 'partenaire', 'cdi']); var o = orgOfActor(a); must(o, 'Organisation introuvable.'); var buyer = pdv(p.pdv);
     must(buyer && buyer.org === o.id, 'Ce PDV n’est pas rattaché à votre structure.');
     var lines = (p.lines || []).map(function (l) { return { sku: l.sku, units: intOf(l.packs) * P(l.sku).upp, price: l.price }; }).filter(function (l) { return l.units > 0; }); lines.forEach(function (l) { l.price = salePrice(l, 'org:' + o.id); });
-    var r = saleWithDelivery({ direct: true, seller: 'org:' + o.id, buyer: buyer.id, lines: lines, by: o.com, agent: a.role === 'cdi' ? a.ref : null, pay: str(p.pay, 40), encaisse: p.encaisse === '' || p.encaisse == null ? null : intOf(p.encaisse) });
+    var r = saleWithDelivery({ direct: true, seller: 'org:' + o.id, from: a.role === 'cdi' ? cdiLoc(user(a.ref)) : null, buyer: buyer.id, lines: lines, by: o.com, agent: a.role === 'cdi' ? a.ref : null, pay: str(p.pay, 40), encaisse: p.encaisse === '' || p.encaisse == null ? null : intOf(p.encaisse) });
     var w = demandLines(p.wait), dm = w.length ? addDemand('org:' + o.id, buyer, w, a) : null;
     return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée · stock débité' + (dm ? ' · en attente de stock : ' + demandText(dm) : '') }; },
   /* erreur de saisie sur une vente sur place : le DCM l'annule avec un motif, la marchandise revient au stock du vendeur */
   saleCancel: function (p, a) { needRole(a, ['manager']); var s = saleById(p.id); must(s, 'Vente introuvable ou déjà annulée.'); must(str(p.reason), 'Motif obligatoire.');
     var m = S.moves.find(function (z) { return z.sale === s.id; }); must(m && m.direct && m.status === 'clôturé', 'Cette vente suit une livraison : refusez ou régularisez la livraison.');
-    m.lines.forEach(function (l) { addStock(m.to, l.sku, -l.units, m.id, 'Annulation ' + s.id); addStock(m.from, l.sku, l.units, m.id, 'Annulation ' + s.id); });
+    var ret = isCdiLoc(m.from) && (user(m.from.slice(4)) || {}).status === 'inactif' ? s.seller : m.from; // compte clos : la marchandise revient à la structure
+    m.lines.forEach(function (l) { addStock(m.to, l.sku, -l.units, m.id, 'Annulation ' + s.id); addStock(ret, l.sku, l.units, m.id, 'Annulation ' + s.id); });
     m.status = 'annulé'; m.reason = str(p.reason, 300); m.hist.push({ ts: now(), who: who(), what: 'Vente annulée, stock rendu au vendeur : ' + m.reason }); cancelSale(s, m.reason);
     [s.seller.indexOf('com:') === 0 ? s.seller.slice(4) : null, s.agent].forEach(function (k) { if (k) notify(k, 'Vente annulée', s.id + ' · ' + m.reason); });
-    return { msg: 'Vente annulée : stock rendu à ' + locName(m.from) }; },
+    return { msg: 'Vente annulée : stock rendu à ' + locName(ret) }; },
   versementDeclare: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var o = orgOfActor(a); var amt = intOf(p.amount);
     must(Number.isInteger(amt) && amt > 0 && amt < 1e10, 'Montant obligatoire.');
     var pf = versPf(o.id), v = addVersement({ ts: now(), org: o.id, amount: amt, mode: str(p.mode, 40) || 'Virement', docRef: str(p.docRef, 80), by: who() }, { pending: true }), t = shortName(o.id) + ' · ' + fmt(amt) + ' · ' + v.id;
@@ -928,10 +943,10 @@ var CMD = {
   demandCreate: function (p, a) { needRole(a, ['distributeur', 'partenaire', 'cdi']); var o = orgOfActor(a), x = pdv(p.pdv); must(o && x && x.org === o.id, 'Ce PDV n’est pas rattaché à votre structure.');
     var d = addDemand('org:' + o.id, x, demandLines(p.lines), a); return { id: d.id, msg: 'Demande gardée en attente de stock : ' + demandText(d) }; },
   demandServe: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var o = S.orders.find(function (z) { return z.id === p.id && z.demand; }); must(o && canDemand(a, o), 'Demande introuvable.'); must(o.status === T_WAIT, 'Demande déjà traitée.');
-    var L = demandServable(o); must(L.length, 'Le stock est encore insuffisant pour cette demande.');
-    var r = saleWithDelivery({ seller: o.seller, buyer: o.pdv, lines: L.map(function (l) { return { sku: l.sku, units: l.units, price: sellerConv(o.seller, l.sku) }; }), by: a.role === 'commercial' ? a.ref : o.seller.indexOf('org:') === 0 ? (org(o.seller.slice(4)) || {}).com : a.ref, agent: a.role === 'cdi' ? a.ref : null, pay: 'Crédit PDV', encaisse: 0, order: o.id });
+    var L = demandServable(o, a), mine = a.role === 'cdi' && user(a.ref).own; must(L.length, 'Le stock est encore insuffisant pour cette demande.');
+    var r = saleWithDelivery({ direct: !!mine, from: mine ? cdiLoc(user(a.ref)) : null, seller: o.seller, buyer: o.pdv, lines: L.map(function (l) { return { sku: l.sku, units: l.units, price: sellerConv(o.seller, l.sku) }; }), by: a.role === 'commercial' ? a.ref : o.seller.indexOf('org:') === 0 ? (org(o.seller.slice(4)) || {}).com : a.ref, agent: a.role === 'cdi' ? a.ref : null, pay: 'Crédit PDV', encaisse: 0, order: o.id });
     L.forEach(function (l) { o.lines.find(function (z) { return z.sku === l.sku; }).units -= l.units; }); o.lines = o.lines.filter(function (l) { return l.units > 0; }); if (!o.lines.length) o.status = 'servie';
-    return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée, à payer par le PDV · livraison ' + r.mv.id + ' soumise au manager BBL' + (o.lines.length ? ' · reste en attente : ' + demandText(o) : '') }; },
+    return { id: r.s.id, msg: 'Vente ' + fmt(r.s.amount) + ' enregistrée, à payer par le PDV · ' + (mine ? 'votre stock est débité' : 'livraison ' + r.mv.id + ' soumise au manager BBL') + (o.lines.length ? ' · reste en attente : ' + demandText(o) : '') }; },
   demandCancel: function (p, a) { needRole(a, ['commercial', 'distributeur', 'partenaire', 'cdi']); var o = S.orders.find(function (z) { return z.id === p.id && z.demand; }); must(o && canDemand(a, o), 'Demande introuvable.'); must(o.status === T_WAIT, 'Demande déjà traitée.'); must(str(p.reason), 'Motif obligatoire.');
     o.status = 'annulée'; o.reason = str(p.reason, 200); if (o.by !== actorKey(a)) notify(o.by, 'Demande client annulée', o.id + ' · ' + o.reason); audit('Demande ' + o.id + ' annulée : ' + o.reason); return { msg: 'Demande annulée' }; },
   /* ----- recouvrement auprès d'un PDV : déclaré sur le terrain, acquis quand celui qui reçoit l'argent le confirme (voir recouvFor ; le DCM consulte).
@@ -1023,19 +1038,24 @@ var CMD = {
     audit(none ? 'Objectifs de ' + nm + ' retirés (' + lbl + ')' : 'Objectifs mensuels de ' + nm + ' (' + lbl + ') : ' + vis + ' visites, ' + nv + ' nouveaux PDV, ' + (Object.keys(qty).map(function (k) { return P(k).short + ' ' + qty[k] + ' pk'; }).join(', ') || 'aucune quantité') + ' · CA prévisionnel ' + fmt(ca));
     if (!none) notify(o ? 'org:' + o.id : u.id, 'Vos objectifs mensuels', lbl + ' · ' + vis + ' visites · ' + nv + ' nouveaux PDV · CA ' + fmt(ca) + (redo ? ' · à répartir entre vos commerciaux' : ''));
     return { msg: none ? 'Objectifs retirés' : 'Objectifs enregistrés' }; },
-  /* répartition de l'objectif d'une structure entre ses commerciaux : pour chaque indicateur, la somme doit être EXACTEMENT l'objectif fixé par le DCM */
+  /* répartition de l'objectif d'une structure : ce que porte chaque commercial (rows) et ce que la structure porte elle-même (direct).
+     Le total ne peut jamais dépasser l'objectif fixé par le DCM, qui n'est pas modifié ; ce qui manque reste « à décliner ». */
   goalSplit: function (p, a) { needRole(a, ['manager', 'distributeur', 'partenaire']); var o = org(isMgr(a) ? p.org : a.ref); must(o && ['Distributeur', 'Partenaire'].indexOf(o.type) >= 0, 'Structure introuvable.');
     var M = Array.isArray(p.months) ? uniqBy(p.months, String) : []; must(M.length && M.length <= 12, 'Mois invalide.'); M.forEach(function (m) { must(goalOf(o.id, m), 'Le DCM n’a pas encore fixé l’objectif de ' + (isMgr(a) ? shortName(o.id) : 'votre structure') + ' pour ' + str(m, 7) + '.'); });
-    var team = goalKids(o.id).team, R = Array.isArray(p.rows) ? p.rows : [], ids = R.map(function (r) { return r && r.id; }), sum = {}, K = ['visites', 'nouveaux'].concat(PRODUCTS.map(function (x) { return 'q:' + x.sku; })); must(team.length, 'Créez d’abord vos commerciaux.');
+    var team = splitTeam(o.id), R = Array.isArray(p.rows) ? p.rows : [], ids = R.map(function (r) { return r && r.id; }), sum = {}, dk = 'dir:' + o.id; must(team.length || p.direct, 'Créez d’abord vos commerciaux, ou portez l’objectif vous-même.');
     must(ids.length === team.length && team.every(function (id) { return ids.indexOf(id) >= 0; }), 'La répartition doit comprendre tous vos commerciaux actifs, et eux seulement.');
-    var V = R.map(function (r) { var q = r.qty || {}; Object.keys(q).forEach(function (k) { must(PRODUCTS.some(function (x) { return x.sku === k; }), 'Produit inconnu.'); }); var v = {}; K.forEach(function (k) { var x = k.slice(0, 2) === 'q:' ? q[k.slice(2)] : r[k]; x = x == null || x === '' ? 0 : Number(x); must(Number.isInteger(x) && x >= 0 && x <= 1e6, 'Objectif invalide pour ' + uname(r.id) + '.'); v[k] = x; sum[k] = (sum[k] || 0) + x; }); return v; });
-    M.forEach(function (m) { var g = goalOf(o.id, m); K.forEach(function (k) { var w = goalVal(g, k), d = sum[k] - w, lbl = k === 'visites' ? 'Visites' : k === 'nouveaux' ? 'Nouveaux PDV' : P(k.slice(2)).short; must(!d, lbl + ' (' + m + ') : ' + fmtN(sum[k]) + ' réparti(s) pour un objectif de ' + fmtN(w) + ', ' + (d < 0 ? 'il manque ' : 'il y a en trop ') + fmtN(Math.abs(d)) + '.'); }); });
-    M.forEach(function (m) { var g = goalOf(o.id, m); S.users.forEach(function (u) { if (u.role !== 'CDI' || u.org !== o.id) return; var i = ids.indexOf(u.id), t = S.targets[u.id] || {}, old = (t.m || {})[m], nx = Object.assign({}, t.m || {});
-      if (i < 0) { if (!old) return; delete nx[m]; } else { var q = {}, px = {}; PRODUCTS.forEach(function (x) { var n = V[i]['q:' + x.sku]; if (n) { q[x.sku] = n; px[x.sku] = (g.px || {})[x.sku] || x.pv; } });
-        nx[m] = { visites: V[i].visites, nouveaux: V[i].nouveaux, qty: q, px: px, ca: goalCa(q, px), at: now(), by: who() }; if (old) { var h = Object.assign({}, old), H0 = h.hist || []; delete h.hist; nx[m].hist = H0.concat([h]).slice(-12); } }
-      if (!S.targets[u.id]) S.targets[u.id] = {}; S.targets[u.id].m = nx; }); });
-    R.forEach(function (r, i) { var g = goalOf(r.id, M[0]); notify(r.id, 'Vos objectifs mensuels', M.join(', ') + ' · ' + V[i].visites + ' visites · ' + V[i].nouveaux + ' nouveaux PDV · CA ' + fmt(g.ca)); });
-    audit('Objectif de ' + o.name + ' réparti entre ' + team.length + ' commercial(aux) (' + M.join(', ') + ') : ' + R.map(function (r, i) { return uname(r.id) + ' ' + V[i].visites + ' visites, ' + V[i].nouveaux + ' PDV, ' + fmtN(goalVal(goalOf(r.id, M[0]), 'packs')) + ' pk'; }).join(' · ')); return { msg: 'Objectifs répartis entre vos commerciaux' }; },
+    var read = function (r, who1) { var q = r.qty || {}; Object.keys(q).forEach(function (k) { must(PRODUCTS.some(function (x) { return x.sku === k; }), 'Produit inconnu.'); }); var v = {}; goalKeys().forEach(function (k) { var x = k.slice(0, 2) === 'q:' ? q[k.slice(2)] : r[k]; x = x == null || x === '' ? 0 : Number(x); must(Number.isInteger(x) && x >= 0 && x <= 1e6, 'Objectif invalide pour ' + who1 + '.'); v[k] = x; sum[k] = (sum[k] || 0) + x; }); return v; };
+    var V = R.map(function (r) { return read(r, uname(r.id)); }), dv = read(p.direct || {}, 'la part portée par la structure'), some = function (v) { return goalKeys().some(function (k) { return v[k]; }); }, none = !V.some(some) && !some(dv), left = {};
+    M.forEach(function (m) { var x = goalSplitOf(o.id, m); goalKeys().forEach(function (k) { var w = goalVal(x.g, k), d = x.d.find(function (z) { return z.k === k; }), h = d ? d.held : 0, n = sum[k] + h - w, lbl = k === 'visites' ? 'Visites' : k === 'nouveaux' ? 'Nouveaux PDV' : P(k.slice(2)).short;
+      must(n <= 0, lbl + ' (' + m + ') : ' + fmtN(sum[k] + h) + ' réparti(s) pour un objectif de ' + fmtN(w) + ', il y a en trop ' + fmtN(n) + (h ? ' (dont ' + fmtN(h) + ' déjà réalisé(s) ou gardé(s) par un commercial sorti de l’équipe)' : '') + '.'); if (n < 0) left[lbl] = -n; }); });
+    M.forEach(function (m) { var g = goalOf(o.id, m), put = function (id, v) { var t = S.targets[id] || {}, old = (t.m || {})[m], nx = Object.assign({}, t.m || {}); if (!v || none) { if (!old) return; delete nx[m]; } else { var q = {}, px = {}; PRODUCTS.forEach(function (x) { var n = v['q:' + x.sku]; if (n) { q[x.sku] = n; px[x.sku] = (g.px || {})[x.sku] || x.pv; } });
+        nx[m] = { visites: v.visites, nouveaux: v.nouveaux, qty: q, px: px, ca: goalCa(q, px), at: now(), by: who() }; if (old) nx[m].hist = goalHist(old); } if (!S.targets[id]) S.targets[id] = {}; S.targets[id].m = nx; };
+      R.forEach(function (r, i) { put(r.id, V[i]); }); put(dk, some(dv) ? dv : null); S.users.forEach(function (u) { if (u.role === 'CDI' && u.org === o.id && ids.indexOf(u.id) < 0 && !goalHeld(u, m)) put(u.id, null); }); });
+    if (none) { audit('Répartition de l’objectif de ' + o.name + ' effacée (' + M.join(', ') + ')'); return { msg: 'Répartition effacée : tout reste à décliner' }; }
+    R.forEach(function (r, i) { notify(r.id, 'Vos objectifs mensuels', M.join(', ') + ' · ' + V[i].visites + ' visites · ' + V[i].nouveaux + ' nouveaux PDV · CA ' + fmt(goalOf(r.id, M[0]).ca)); });
+    var lt = Object.keys(left).map(function (k) { return k + ' ' + fmtN(left[k]); }).join(', '), dt1 = some(dv) ? shortName(o.id) + ' en direct ' + dv.visites + ' visites, ' + dv.nouveaux + ' PDV, ' + fmtN(goalVal(goalOf(dk, M[0]), 'packs')) + ' pk' : '';
+    audit('Objectif de ' + o.name + ' réparti entre ' + team.length + ' commercial(aux) (' + M.join(', ') + ') : ' + R.map(function (r, i) { return uname(r.id) + ' ' + V[i].visites + ' visites, ' + V[i].nouveaux + ' PDV, ' + fmtN(goalVal(goalOf(r.id, M[0]), 'packs')) + ' pk'; }).concat(dt1 || []).join(' · ') + (lt ? ' · reste à décliner : ' + lt : ''));
+    return { msg: 'Répartition enregistrée' + (lt ? ' · reste à décliner : ' + lt : '') }; },
   workDaysSave: function (p, a) { needRole(a, ['manager']); var d = [0, 1, 2, 3, 4, 5, 6].filter(function (x) { return Array.isArray(p.days) && p.days.indexOf(x) >= 0; }); must(d.length, 'Choisissez au moins un jour d’activité.'); S.params.workDays = d;
     audit('Jours d’activité pour les objectifs : ' + d.map(function (x) { return ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'][x]; }).join(', ')); return { msg: 'Jours d’activité enregistrés' }; },
   holidaysSave: function (p, a) { needRole(a, ['manager']); must(Array.isArray(p.days) && p.days.length <= 400, 'Liste de jours invalide.'); p.days.forEach(function (d) { must(/^20\d\d-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && dayKey(Date.parse(d)) === d, 'Date invalide : ' + str(d, 20)); });
@@ -1146,7 +1166,7 @@ var CMD = {
     var msg = 'Visite enregistrée (' + hhmm(minOfDay(ts)) + ' → ' + hhmm(minOfDay(endTs)) + ')';
     if (lines.length) {
       var direct = a.role !== 'commercial' || p.mode === 'direct'; // le commercial BBL peut aussi prendre une commande que la structure livrera
-      var r = saleWithDelivery({ direct: direct, ts: ts, seller: seller, buyer: x.id, lines: lines, by: a.role === 'commercial' ? me.id : (org(x.org) || {}).com, agent: a.role === 'cdi' ? a.ref : null, visit: v.id, pay: str(p.pay, 40) || 'Espèces', encaisse: p.encaisse === '' || p.encaisse == null ? null : intOf(p.encaisse) });
+      var r = saleWithDelivery({ direct: direct, ts: ts, seller: seller, from: a.role === 'cdi' ? cdiLoc(user(a.ref)) : null, buyer: x.id, lines: lines, by: a.role === 'commercial' ? me.id : (org(x.org) || {}).com, agent: a.role === 'cdi' ? a.ref : null, visit: v.id, pay: str(p.pay, 40) || 'Espèces', encaisse: p.encaisse === '' || p.encaisse == null ? null : intOf(p.encaisse) });
       v.sale = r.s.id; resolveAlerts(x.id, lines.map(function (l) { return l.sku; }), 'vente');
       if (!direct) notify('org:' + x.org, 'Commande à livrer', x.name + ' · ' + fmt(r.s.amount) + ' (commission provisoire)');
       msg = 'Visite et vente de ' + fmt(r.s.amount) + ' enregistrées · ' + (direct ? 'stock débité' : 'livraison ' + r.mv.id + ' en attente de validation'); }
@@ -1183,12 +1203,34 @@ var CMD = {
     S.alerts.push({ id: ref('ALT'), ts: now(), prio: 'P2', kind: 'Rupture signalée par le PDV', target: x.id, sku: p.sku, status: 'ouverte', note: 'Signalée depuis l’espace PDV' });
     ['mgr', x.com, 'org:' + x.org].forEach(function (t) { notify(t, 'Rupture signalée — ' + P(p.sku).short, x.name); }); return { msg: 'Rupture signalée au commercial, au fournisseur et au manager' }; },
   /* ----- équipe interne d'un distributeur / partenaire ----- */
-  cdiCreate: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var n = str(p.name, 60); must(n, 'Nom obligatoire.'); must(!S.users.some(function (u) { return u.role === 'CDI' && u.org === a.ref && u.name.toLowerCase() === n.toLowerCase(); }), 'Un de vos commerciaux porte déjà ce nom.'); var id = 'ci' + Math.random().toString(36).slice(2, 9);
-    S.users.push({ id: id, name: n, role: 'CDI', org: a.ref, status: 'actif', phone: str(p.phone, 30), zone: str(p.zone, 80), created: now() }); audit('Commercial « ' + n + ' » créé par ' + org(a.ref).name); return { id: id, msg: 'Commercial créé' }; },
+  /* création et suppression des comptes : la structure demande, son commercial BBL dédié valide ou rejette (à défaut de commercial BBL actif, le DCM) */
+  cdiCreate: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var n = str(p.name, 60); must(n, 'Nom obligatoire.'); must(!S.users.some(function (u) { return u.role === 'CDI' && u.org === a.ref && !u.rej && u.name.toLowerCase() === n.toLowerCase(); }), 'Un de vos commerciaux porte déjà ce nom.'); var id = 'ci' + Math.random().toString(36).slice(2, 9);
+    var u = { id: id, name: n, role: 'CDI', org: a.ref, status: 'inactif', pend: true, phone: str(p.phone, 30), zone: str(p.zone, 80), created: now() }; S.users.push(u); var r = acctReq('création', u, str(p.reason, 300)); return { id: id, req: r.id, msg: 'Demande envoyée à ' + acctJudgeName(a.ref) + ' : le compte s’ouvrira après sa validation' }; },
+  /* compte clos à rouvrir, ou accès à ouvrir pour un commercial jamais validé : même circuit que la création */
+  cdiReopen: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a); must(u.status === 'inactif' && !u.pend && !u.rej, 'Ce commercial n’est pas désactivé.'); u.pend = true; var r = acctReq('création', u, str(p.reason, 300) || 'Réouverture du compte'); r.back = true; return { id: u.id, req: r.id, msg: 'Demande de réouverture envoyée à ' + acctJudgeName(a.ref) }; },
+  cdiAccess: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a); must(cdiOn(u), 'Ce commercial n’est pas actif.'); must(!acctValid(u.id), 'Ce commercial est déjà validé.'); var r = acctReq('création', u, 'Ouverture de l’accès à l’application'); r.acc = true; return { id: u.id, req: r.id, msg: 'Demande envoyée à ' + acctJudgeName(a.ref) + ' : l’accès s’ouvrira après sa validation' }; },
+  cdiClose: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a), loc = 'cdi:' + u.id; must(cdiOn(u), u.status === 'suppression' ? 'Une suppression est déjà en cours pour ce commercial.' : u.pend ? 'La création de ce compte n’est pas encore validée.' : 'Ce compte est déjà désactivé.'); must(str(p.reason), 'Motif obligatoire.');
+    var r = acctReq('suppression', u, str(p.reason, 300)); u.status = 'suppression';
+    // plus aucun approvisionnement : ses demandes et les envois qu'il n'a pas encore reçus sont annulés
+    S.moves.filter(function (m) { return !m.sale && (m.from === loc || m.to === loc); }).forEach(function (m) { if (m.status === 'en attente') refuseMove(m, 'Suppression du compte demandée', true); else if (m.to === loc && handWait(m)) dropHand(m, 'Suppression du compte demandée', true); });
+    notify(u.id, 'Suppression de votre compte en cours', 'Vous ne pouvez plus vendre ni recevoir de stock. Rendez votre stock et l’argent encaissé à votre structure.'); return { id: r.id, msg: 'Demande de suppression envoyée à ' + acctJudgeName(a.ref) + '. Ses ventes et approvisionnements sont bloqués' }; },
+  cdiDecide: function (p, a) { needRole(a, ['commercial', 'manager']); var r = S.acctReqs.find(function (x) { return x.id === p.id; }); must(r, 'Demande introuvable.'); must(acctCan(a, r), isMgr(a) ? 'Cette demande est validée par le commercial BBL dédié : ' + acctJudgeName(r.org) + '.' : 'Cette structure n’est pas dans votre périmètre.'); must(r.status === 'en attente', 'Cette demande a déjà été traitée (' + r.status + ').');
+    var u = user(r.user), ok = !!p.ok, why = str(p.reason, 300), cr = r.kind === 'création', out = {}; must(u, 'Commercial introuvable.'); must(ok || why, 'Le motif du rejet est obligatoire.');
+    r.status = ok ? 'validée' : 'rejetée'; r.decTs = now(); r.decBy = who(); r.motif = why; r.hist = r.hist.concat([{ ts: now(), who: who(), what: (ok ? 'Demande validée' : 'Demande rejetée') + (why ? ' : ' + why : '') }]);
+    if (cr) { if (!r.acc) { u.pend = false; if (ok) u.status = 'actif'; else if (!r.back) u.rej = true; } if (ok) out.team = [u.id]; else if (!r.back) out.drop = [u.id]; } else if (!ok) u.status = 'actif';
+    notify('org:' + r.org, 'Demande de ' + r.kind + ' ' + r.status, u.name + (why ? ' · motif : ' + why : '')); if (!cr && !ok) notify(u.id, 'Suppression annulée', 'Votre compte reste actif.');
+    audit('Demande ' + r.id + ' (' + r.kind + ' du compte de ' + u.name + ', ' + shortName(r.org) + ') ' + r.status + (why ? ' : ' + why : ''));
+    out.msg = ok ? (cr ? 'Demande validée : le compte de ' + u.name + ' est actif' : 'Suppression validée : il reste à rendre le stock et à régler la situation financière') : 'Demande rejetée : la structure est prévenue'; return out; },
+  /* situation financière d'un commercial en cours de suppression : la structure confirme avoir reçu l'argent, et déclare l'écart éventuel */
+  cdiSettle: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a), r = closingOf(u.id); must(r, 'Aucune suppression en cours pour ce commercial.'); var x = cdiSituation(u.id), g = p.gap == null || p.gap === '' ? 0 : intOf(p.gap); must(!x.wait, 'Confirmez ou rejetez d’abord ses recouvrements en attente (' + fmt(x.wait) + ').');
+    must(Number.isInteger(g) && g >= 0 && g < 1e10, 'Écart invalide.'); must(!g || str(p.note), 'Expliquez l’écart constaté.');
+    r.fin = { ts: now(), by: who(), gap: g, note: str(p.note, 300), n: x.n, ca: x.ca, enc: x.enc, rec: x.rec, due: x.due }; r.hist = r.hist.concat([{ ts: now(), who: who(), what: 'Situation financière réglée' + (g ? ' avec un écart de ' + fmt(g) + ' : ' + r.fin.note : ' sans écart') }]);
+    if (g) [acctJudge(r.org) || 'mgr', 'mgr'].filter(function (k, i, L) { return L.indexOf(k) === i; }).forEach(function (k) { notify(k, 'Écart financier d’un commercial', u.name + ' (' + shortName(r.org) + ') · ' + fmt(g) + ' · ' + r.fin.note); });
+    audit('Situation financière de ' + u.name + ' réglée par ' + org(a.ref).name + ' : écart ' + fmt(g) + (g ? ' (' + r.fin.note + ')' : '')); return { msg: 'Situation financière réglée' + (g ? ' · écart de ' + fmt(g) + ' enregistré' : '') }; },
   cdiUpdate: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a), n = str(p.name, 60); must(n, 'Nom obligatoire.'); u.name = n; u.phone = str(p.phone, 30); u.zone = str(p.zone, 80); audit('Fiche du commercial « ' + n + ' » modifiée par ' + org(a.ref).name); return { msg: 'Fiche enregistrée' }; },
-  cdiToggle: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = myCdi(p.id, a); u.status = u.status === 'inactif' ? 'actif' : 'inactif'; audit('Commercial ' + u.name + ' : ' + u.status); return { msg: u.name + ' : ' + u.status }; },
+  cdiToggle: function (p, a) { needRole(a, ['distributeur', 'partenaire']); fail('La création et la suppression d’un compte passent maintenant par une demande validée par votre commercial BBL. Mettez l’application à jour.'); },
   /* portefeuille de PDV d'un commercial de structure ; cdi vide : PDV sans commercial attitré */
-  pdvAssign: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = p.cdi ? myCdi(p.cdi, a) : null; must(!u || u.status !== 'inactif', 'Ce commercial est désactivé.'); var L = (Array.isArray(p.pdvs) ? uniqBy(p.pdvs, String) : []).map(pdv); must(L.length && L.length <= 2000 && L.every(function (x) { return x && x.org === a.ref; }), 'Choisissez des points de vente de votre structure.');
+  pdvAssign: function (p, a) { needRole(a, ['distributeur', 'partenaire']); var u = p.cdi ? myCdi(p.cdi, a) : null; must(!u || cdiOn(u), 'Ce commercial n’est pas actif.'); var L = (Array.isArray(p.pdvs) ? uniqBy(p.pdvs, String) : []).map(pdv); must(L.length && L.length <= 2000 && L.every(function (x) { return x && x.org === a.ref; }), 'Choisissez des points de vente de votre structure.');
     L = L.filter(function (x) { return cdiOf(x) !== (u ? u.id : null); }); L.forEach(function (x) { x.cdi = u ? u.id : ''; }); if (!L.length) return { msg: 'Aucun changement' };
     audit(L.length + ' PDV de ' + org(a.ref).name + (u ? ' confié(s) à ' + u.name : ' sans commercial attitré')); if (u) notify(u.id, 'Portefeuille de PDV', L.length + ' point(s) de vente vous sont confiés'); return { msg: L.length + ' PDV ' + (u ? 'confié(s) à ' + u.name : 'retiré(s)') }; },
   quarDispose: function (p, a) { needRole(a, ['manager']); var loc = p.loc || 'dir'; var units = intOf(p.packs) * P(p.sku).upp; must(units > 0, 'Quantité obligatoire.');
@@ -1200,6 +1242,41 @@ var CMD = {
   /* ----- notifications ----- */
   notifRead: function (p, a) { var keys = notifKeysOf(a); must(keys.indexOf(p.to) >= 0, 'Notifications d’un autre utilisateur.'); S.notifs.forEach(function (n) { if (n.to === p.to) n.read = true; }); return { quiet: true }; }
 };
+/* ---- demandes de création et de suppression des comptes commerciaux des structures (S.acctReqs) ----
+   { id, ts, kind: 'création' | 'suppression', org, user, name, phone, zone, reason, by, status: 'en attente' | 'validée' | 'rejetée', decTs, decBy, motif, hist,
+     back (réouverture), acc (accès d'un commercial déjà actif), ret: [mouvements de retour], fin (situation financière réglée), closedTs, snap } */
+var CLOSING_MSG = 'Retour de fin de compte : comptez le stock et confirmez la quantité reçue, même incomplète.';
+/* commercial BBL dédié à la structure ; aucun actif : null (le DCM décide) */
+function acctJudge(oid) { var c = user((org(oid) || {}).com); return c && c.role === 'COM' && c.status !== 'inactif' ? c.id : null; }
+function acctJudgeName(oid) { var j = acctJudge(oid); return j ? uname(j) + ' (commercial BBL)' : 'le DCM'; }
+function acctCan(a, r) { var j = acctJudge(r.org); return a.role === 'commercial' ? j === a.ref : a.role === 'manager' && !j; }
+var acctValid = function (id) { return S.acctReqs.some(function (r) { return r.user === id && r.kind === 'création' && r.status === 'validée'; }); };
+function acctReq(kind, u, reason) { must(!S.acctReqs.some(function (r) { return r.user === u.id && r.status === 'en attente'; }), 'Une demande est déjà en attente pour ce commercial.');
+  var r = { id: ref('DCC'), ts: now(), kind: kind, org: u.org, user: u.id, name: u.name, phone: u.phone || '', zone: u.zone || '', reason: reason, by: who(), status: 'en attente', hist: [{ ts: now(), who: who(), what: 'Demande de ' + kind + ' envoyée à ' + acctJudgeName(u.org) + (reason ? ' : ' + reason : '') }] }; S.acctReqs.push(r);
+  notify(acctJudge(u.org) || 'mgr', 'Demande de ' + kind + ' de compte à valider', u.name + ' · ' + shortName(u.org) + (reason ? ' · ' + reason : '')); audit('Demande ' + r.id + ' : ' + kind + ' du compte commercial de ' + u.name + ' (' + shortName(u.org) + ')'); return r; }
+/* suppression en cours (demandée ou validée, compte pas encore clos) */
+function closingOf(id) { return S.acctReqs.find(function (r) { return r.user === id && r.kind === 'suppression' && r.status !== 'rejetée' && !r.closedTs; }) || null; }
+/* argent et stock d'un commercial de structure : enc = reçu à la vente, rec = recouvrements confirmés, wait = à confirmer par sa structure, due = encore dû par les PDV */
+function cdiSituation(id) { var L = S.sales.filter(function (s) { return s.agent === id; }), R = S.recouv.filter(function (r) { return r.by === id; }), add = function (A, f) { return A.reduce(function (t, x) { return t + (f(x) || 0); }, 0); }, st = function (k) { return add(R.filter(function (r) { return r.status === k; }), function (r) { return r.amount; }); }, loc = 'cdi:' + id, S0 = stockOf(loc);
+  return { sales: L.length, ca: add(L, function (s) { return s.amount; }), packs: add(L, function (s) { return s.packs; }), enc: add(L, function (s) { return s.encaisse; }), rec: st('confirmé'), wait: st('à confirmer'), n: R.length, due: add(L, saleDue), stock: Object.keys(S0).filter(function (k) { return S0[k] > 0; }).map(function (k) { return { sku: k, units: S0[k] }; }),
+    moves: S.moves.filter(function (m) { return (m.from === loc || m.to === loc) && ['en attente', 'approuvé', 'en transit', 'litige'].indexOf(m.status) >= 0; }) }; }
+/* les trois conditions de la suppression définitive */
+function cdiSteps(r) { var x = cdiSituation(r.user), f = r.fin; return { val: r.status === 'validée', stock: !x.stock.length && !x.moves.length, fin: !x.wait && (f ? f.n === x.n : !x.sales && !x.n), x: x }; }
+/* après chaque opération : retour du stock restant généré, puis compte clos dès que les trois conditions sont réunies. Renvoie les comptes clos. */
+function closingSweep() { var out = []; S.acctReqs.filter(function (r) { return r.kind === 'suppression' && r.status === 'validée' && !r.closedTs; }).forEach(function (r) { var u = user(r.user), loc = 'cdi:' + r.user; if (!u) return;
+    var lines = Object.keys(stockOf(loc)).map(function (k) { return { sku: k, units: avail(loc, k) }; }).filter(function (l) { return l.units > 0; });
+    if (lines.length) { var m = requestMove({ decided: true, type: T_BACK, from: loc, to: 'org:' + r.org, lines: lines, note: 'Suppression du compte de ' + u.name }); m.closing = true; approveMove(m, 'Retour généré automatiquement (suppression du compte)'); r.ret = (r.ret || []).concat([m.id]); r.hist = r.hist.concat([{ ts: now(), who: 'Système', what: 'Retour du stock restant généré : ' + m.id + ' · ' + linesText(m) }]); }
+    var s = cdiSteps(r); if (!s.stock || !s.fin) return;
+    var P1 = S.pdvs.filter(function (p) { return cdiOf(p) === u.id; }); r.snap = { ca: s.x.ca, packs: s.x.packs, sales: s.x.sales, enc: s.x.enc, rec: s.x.rec, due: s.x.due, pdvs: P1.length, gap: r.fin ? r.fin.gap : 0 }; P1.forEach(function (p) { p.cdi = ''; });
+    u.status = 'inactif'; u.closed = now(); goalRelease(u.id); r.closedTs = now(); r.hist = r.hist.concat([{ ts: now(), who: 'Système', what: 'Compte définitivement désactivé : validation, retour du stock et situation financière en règle. Historique conservé.' }]); out.push(u.id);
+    var x = goalSplitOf(r.org, ymOf()).st, t = u.name + ' · ' + shortName(r.org); notify('org:' + r.org, 'Compte commercial désactivé', u.name + (P1.length ? ' · ' + P1.length + ' PDV à confier à un autre commercial' : '') + (x === 'reste' ? ' · objectif restant à reprendre ou à réaffecter' : '')); notify(acctJudge(r.org) || 'mgr', 'Compte commercial désactivé', t); audit('Compte commercial désactivé définitivement : ' + t); }); return out; }
+/* pendant la suppression, seules les opérations qui servent à régulariser restent possibles ; une visite commencée avant la demande (hors connexion) est encore acceptée */
+function closingAllows(cmd, p, u) { var r = closingOf(u.id), o = cmd === 'visitFinish' && p.vid ? S.visits.find(function (z) { return z.id === p.vid && z.open && z.by === u.id; }) : null; return cmd === 'recouvDeclare' || cmd === 'notifRead' || (cmd === 'mvRequest' && p.from === 'cdi:' + u.id && p.type !== T_ADJ && p.type !== 'Approvisionnement') || (cmd === 'visitFinish' && !!r && (o ? o.startTs : realTs(p.startTs != null ? p.startTs : p.ts).ts) < r.ts); }
+/* équipe d'une structure sur une période : une ligne pour la part faite en direct, une par commercial (sortis de l'équipe compris s'ils ont travaillé ou gardé un objectif) */
+function teamBoard(oid, months, t) { var a = ymRange(months[0])[0], b = ymRange(months[months.length - 1])[1], inP = function (x) { return x.ts >= a && x.ts < b; }, row = function (id, u) { var R = goalReport(id, months, t).rows, by = {}, L = S.sales.filter(function (s) { return inP(s) && s.seller === 'org:' + oid && (u ? s.agent === id : !s.agent); }), add = function (A, f) { return A.reduce(function (n, x) { return n + (f(x) || 0); }, 0); }; R.forEach(function (r) { by[r.k] = r; });
+    var rec = add(S.recouv.filter(function (r) { return inP(r) && r.status === 'confirmé' && r.seller === 'org:' + oid && (u ? r.by === id : !(user(r.by) || {}).role || user(r.by).role !== 'CDI'); }), function (r) { return r.amount; }), ca = add(L, function (s) { return s.amount; }), due = add(L, saleDue), loc = u ? 'cdi:' + id : 'org:' + oid;
+    return { id: id, name: u ? u.name : 'Fait en direct', st: !u ? 'direct' : u.status || 'actif', by: by, ca: ca, rec: rec, due: due, wait: add(S.recouv.filter(function (r) { return r.status === 'à confirmer' && r.by === (u ? id : 'org:' + oid); }), function (r) { return r.amount; }), rate: ca ? Math.round((ca - due) / ca * 1000) / 10 : null, own: !u || !!u.own, stock: totalUnits(loc) / PK, busy: L.length + rec + by.visites.real + by.nouveaux.real > 0 || months.some(function (m) { return goalOf(id, m); }) }; };
+  return [row('dir:' + oid)].concat(S.users.filter(function (u) { return u.role === 'CDI' && u.org === oid; }).map(function (u) { return row(u.id, u); }).filter(function (r) { return r.st !== 'inactif' || r.busy; })); }
 function myCdi(id, a) { var u = user(id); must(u && u.role === 'CDI' && u.org === a.ref, 'Commercial introuvable.'); return u; }
 /* commercial de structure attitré d'un PDV : choisi par la structure ; à défaut, celui qui l'a créé */
 function cdiOf(p) { if (p.cdi != null) return p.cdi || null; var u = p.createdBy && user(p.createdBy); return u && u.role === 'CDI' && u.org === p.org ? u.id : null; }
@@ -1209,14 +1286,15 @@ function recouvNotify(r, title, extra, a) { var t = (pdv(r.pdv) || {}).name + ' 
    o.direct (vente faite sur place, 27/12/2026) : le vendeur remet la marchandise lui-même, son stock est débité tout de suite et le mouvement est
    clos ; il n'y a rien à valider. Sinon (commande à livrer) : validation du DCM, expédition, puis réception. */
 function saleWithDelivery(o) {
+  var from = o.from || o.seller; // stock débité : celui du commercial de structure s'il en a un
   var lines = (o.lines || []).filter(function (l) { return l.units > 0; }); checkLines(lines);
   var buyer = pdv(o.buyer); must(buyer, 'PDV introuvable.');
   lines.forEach(function (l) { must(!(P(l.sku).alc && !buyer.alc), P(l.sku).short + ' : vente impossible, PDV sans licence alcool.');
-    must(availRaw(o.seller, l.sku) >= l.units, 'Stock disponible insuffisant : ' + P(l.sku).short + ' (dispo ' + packs(avail(o.seller, l.sku), l.sku) + ').'); });
-  var s = addSale({ ts: o.ts || now(), seller: o.seller, buyer: buyer.id, lines: lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price }; }), by: o.by, agent: o.agent || null, visit: o.visit || null, pay: o.pay, encaisse: o.encaisse == null && isCredit(o.pay) ? 0 : o.encaisse, deliv: 'en attente de validation' });
+    must(availRaw(from, l.sku) >= l.units, 'Stock disponible insuffisant : ' + P(l.sku).short + ' (dispo ' + packs(avail(from, l.sku), l.sku) + ').'); });
+  var s = addSale({ ts: o.ts || now(), seller: o.seller, buyer: buyer.id, lines: lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price }; }), by: o.by, agent: o.agent || null, visit: o.visit || null, pay: o.pay, encaisse: o.encaisse == null && isCredit(o.pay) ? 0 : o.encaisse, deliv: 'en attente de validation' }); if (from !== o.seller) s.loc = from;
   must(Number.isInteger(s.encaisse) && s.encaisse >= 0, 'Montant reçu invalide.'); if (o.visit) s.encaisse = Math.min(s.encaisse, s.amount); // visite hors connexion : jamais perdue si un prix a baissé entre-temps
   must(s.encaisse <= s.amount, 'Montant reçu supérieur au montant de la vente (' + fmt(s.amount) + ').'); s.paid = s.encaisse; s.wait = 0;
-  var m = requestMove({ from: o.seller, to: buyer.id, lines: lines.map(function (l) { return { sku: l.sku, units: l.units }; }), sale: s.id, order: o.order || null, decided: !!o.direct });
+  var m = requestMove({ from: from, to: buyer.id, lines: lines.map(function (l) { return { sku: l.sku, units: l.units }; }), sale: s.id, order: o.order || null, decided: !!o.direct });
   if (o.direct) { m.direct = true; m.lines.forEach(function (l) { addStock(m.from, l.sku, -l.units, m.id, 'Vente ' + s.id); });
     m.status = 'en transit'; m.appTs = m.shipTs = now(); m.hist.push({ ts: now(), who: who(), what: 'Vente sur place : stock du vendeur débité' }); receiveMove(m, m.lines.map(function (l) { return l.units; })); }
   if (s.kind === 'secondaire') applyCredits(o.seller.slice(4));
@@ -1245,22 +1323,35 @@ function goalCa(qty, px) { return Object.keys(qty).reduce(function (a, k) { retu
 function tgtOf(id) { if (!hasGoals(id)) return S.targets[id] || {}; var g = goalOf(id, ymOf()); if (!g) return { visites: 0, nouveaux: 0, ca: 0, volume: 0 };
   return { visites: g.visites, nouveaux: g.nouveaux, ca: g.ca, volume: Object.keys(g.qty).reduce(function (a, k) { return a + g.qty[k]; }, 0) }; }
 /* ---- répartition de l'objectif d'une structure entre ses commerciaux ---- */
-/* st : '' pas d'objectif, 'sans' aucun commercial, 'afaire', 'ajuster' (somme différente de l'objectif), 'ok' ; d : { k, obj, sum } par indicateur */
-function goalSplitOf(oid, ym) { var g = goalOf(oid, ym), T = goalKids(oid).team, any = T.some(function (id) { return goalOf(id, ym); }), D = ['visites', 'nouveaux'].concat(PRODUCTS.map(function (x) { return 'q:' + x.sku; })).map(function (k) { return { k: k, obj: goalVal(g, k), sum: T.reduce(function (n, id) { return n + goalVal(goalOf(id, ym), k); }, 0) }; }).filter(function (d) { return d.obj || d.sum; });
-  return { g: g, team: T, d: D, st: !g ? '' : !T.length ? 'sans' : !any ? 'afaire' : D.some(function (d) { return d.obj !== d.sum; }) ? 'ajuster' : 'ok' }; }
-/* objectif de la structure modifié : une répartition restée juste reprend les nouveaux prix, celle d'un objectif retiré est effacée ; renvoie 1 s'il faut (re)répartir */
-function goalResplit(oid, M) { var redo = 0; M.forEach(function (m) { var x = goalSplitOf(oid, m); if (x.st === 'afaire' || x.st === 'ajuster') { redo = 1; return; } if (x.st && x.st !== 'ok') return;
-  x.team.forEach(function (id) { var g = goalOf(id, m); if (!g) return; var mm = Object.assign({}, S.targets[id].m); if (!x.g) delete mm[m]; else { var px = {}; Object.keys(g.qty).forEach(function (k) { px[k] = x.g.px[k]; }); mm[m] = Object.assign({}, g, { px: px, ca: goalCa(g.qty, px) }); } S.targets[id].m = mm; }); }); return redo; }
+/* commerciaux à qui la structure peut donner un objectif : les comptes actifs (ni en attente, ni en cours de suppression) */
+var cdiOn = function (u) { return u.role === 'CDI' && (!u.status || u.status === 'actif'); };
+function splitTeam(oid) { return S.users.filter(function (u) { return u.org === oid && cdiOn(u); }).map(function (u) { return u.id; }); }
+var goalKeys = function () { return ['visites', 'nouveaux'].concat(PRODUCTS.map(function (x) { return 'q:' + x.sku; })); };
+var goalHist = function (old) { var h = Object.assign({}, old), H0 = h.hist || []; delete h.hist; return H0.concat([h]).slice(-12); };
+/* part gardée par un commercial en cours de suppression, ou déjà réalisée par un commercial sorti de l'équipe : comptée, plus modifiable */
+function goalHeld(u, ym) { var g = goalOf(u.id, ym); return g && !cdiOn(u) && (g.closed || u.status === 'suppression') ? g : null; }
+/* st : '' pas d'objectif, 'sans' aucun commercial (la structure porte tout), 'afaire', 'ajuster' (total supérieur à l'objectif), 'reste' (une part reste à décliner), 'ok' ;
+   d : { k, obj, sum (commerciaux), dir (porté par la structure), held (commerciaux sortis), left (reste à décliner) } par indicateur */
+function goalSplitOf(oid, ym) { var g = goalOf(oid, ym), T = splitTeam(oid), dg = goalOf('dir:' + oid, ym), H = S.users.filter(function (u) { return u.role === 'CDI' && u.org === oid && goalHeld(u, ym); }).map(function (u) { return u.id; }), any = !!dg || H.length > 0 || T.some(function (id) { return goalOf(id, ym); });
+  var add = function (L, k) { return L.reduce(function (n, id) { return n + goalVal(goalOf(id, ym), k); }, 0); }, D = goalKeys().map(function (k) { var x = { k: k, obj: goalVal(g, k), sum: add(T, k), dir: goalVal(dg, k), held: add(H, k) }; x.left = x.obj - x.sum - x.dir - x.held; return x; }).filter(function (d) { return d.obj || d.sum || d.dir || d.held; });
+  return { g: g, team: T, held: H, direct: dg, d: D, st: !g ? '' : D.some(function (d) { return d.left < 0; }) ? 'ajuster' : !T.length && !dg ? 'sans' : !any ? 'afaire' : D.some(function (d) { return d.left; }) ? 'reste' : 'ok' }; }
+/* objectif de la structure modifié : une répartition encore valable reprend les nouveaux prix, celle d'un objectif retiré est effacée ; renvoie 1 s'il faut (re)répartir */
+function goalResplit(oid, M) { var redo = 0; M.forEach(function (m) { var x = goalSplitOf(oid, m); if (x.st === 'afaire' || x.st === 'ajuster') { redo = 1; return; } if (x.st === 'reste') redo = 1;
+  x.team.concat(x.held, ['dir:' + oid]).forEach(function (id) { var g = goalOf(id, m); if (!g) return; var mm = Object.assign({}, S.targets[id].m); if (!x.g) delete mm[m]; else { var px = {}; Object.keys(g.qty).forEach(function (k) { px[k] = x.g.px[k] || (g.px || {})[k]; }); mm[m] = Object.assign({}, g, { px: px, ca: goalCa(g.qty, px) }); } S.targets[id].m = mm; }); }); return redo; }
+/* commercial sorti de l'équipe : le mois en cours est ramené à ce qu'il a réalisé, les mois suivants sont libérés ; la différence redevient « à décliner » */
+function goalRelease(id) { var t = S.targets[id], ym = ymOf(); if (!t || !t.m) return; var mm = {}; Object.keys(t.m).forEach(function (m) { if (m < ym) { mm[m] = t.m[m]; return; } if (m > ym) return;
+    var g = t.m[m], r = ymRange(m), I = goalItems(id, r[0], r[1]), did = function (k) { return Math.min(goalVal(g, k), Math.floor(goalValues(I, k).reduce(function (n, x) { return n + x[1]; }, 0) + 1e-6)); }, q = {}; Object.keys(g.qty).forEach(function (k) { var n = did('q:' + k); if (n) q[k] = n; });
+    mm[m] = { visites: did('visites'), nouveaux: did('nouveaux'), qty: q, px: g.px, ca: goalCa(q, g.px), at: now(), by: who(), closed: true, hist: goalHist(g) }; }); S.targets[id] = Object.assign({}, t, { m: mm }); }
 /* n partagé en entiers selon des poids : la somme est toujours exactement n (plus forts restes) */
 function shareInt(n, W) { var s = W.reduce(function (a, b) { return a + b; }, 0); if (!s) { W = W.map(function () { return 1; }); s = W.length; } var x = W.map(function (w) { return n * w / s; }), r = x.map(Math.floor), left = n - r.reduce(function (a, b) { return a + b; }, 0);
   x.map(function (v, i) { return [v - r[i], i]; }).sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; }).slice(0, left).forEach(function (z) { r[z[1]]++; }); return r; }
 /* repères pour répartir : ventes des 90 derniers jours et portefeuille de chaque commercial */
 function goalBasis(oid) { var t = now() - 90 * DAY, B = {}; goalKids(oid).team.forEach(function (id) { B[id] = { packs: 0, by: {}, pdvs: 0 }; }); S.sales.forEach(function (s) { var b = B[s.agent]; if (b && s.ts >= t) s.lines.forEach(function (l) { var k = l.units / P(l.sku).upp; b.packs += k; b.by[l.sku] = (b.by[l.sku] || 0) + k; }); }); S.pdvs.forEach(function (p) { var b = p.org === oid && !p.dupOf && B[cdiOf(p)]; if (b) b.pdvs++; }); return B; }
-/* proposition de répartition ; mode : 'egal', 'ventes' (90 jours), 'pdv' (portefeuille) ou 'prec' (comme le mois précédent) */
-function goalPropose(oid, ym, mode) { var g = goalOf(oid, ym), T = goalKids(oid).team, B = goalBasis(oid), W = function (f) { return T.map(f); };
+/* proposition de répartition de ce qui n'est ni porté par la structure (dir, facultatif) ni gardé par un commercial sorti ; mode : 'egal', 'ventes' (90 jours), 'pdv' (portefeuille) ou 'prec' (comme le mois précédent) */
+function goalPropose(oid, ym, mode, dir) { var g = goalOf(oid, ym), T = splitTeam(oid), H = goalSplitOf(oid, ym).d, rest = function (k) { var d = H.find(function (z) { return z.k === k; }); return Math.max(0, goalVal(g, k) - (d ? d.held : 0) - (dir ? goalVal(dir, k) : 0)); }, B = goalBasis(oid), W = function (f) { return T.map(f); };
   var w = function (k) { var q = k.slice(0, 2) === 'q:' ? k.slice(2) : null, z; if (mode === 'pdv') return W(function (id) { return B[id].pdvs; }); if (mode === 'prec') return W(function (id) { return goalVal(goalOf(id, ymAdd(ym, -1)), k); }); if (mode !== 'ventes') return W(function () { return 1; });
     z = q ? W(function (id) { return B[id].by[q] || 0; }) : []; return z.some(Boolean) ? z : W(function (id) { return B[id].packs; }); };
-  var R = T.map(function (id) { return { id: id, visites: 0, nouveaux: 0, qty: {} }; }); ['visites', 'nouveaux'].forEach(function (k) { shareInt(goalVal(g, k), w(k)).forEach(function (n, i) { R[i][k] = n; }); }); PRODUCTS.forEach(function (p) { var n = goalVal(g, 'q:' + p.sku); if (n) shareInt(n, w('q:' + p.sku)).forEach(function (x, i) { if (x) R[i].qty[p.sku] = x; }); }); return R; }
+  var R = T.map(function (id) { return { id: id, visites: 0, nouveaux: 0, qty: {} }; }); if (T.length) ['visites', 'nouveaux'].forEach(function (k) { shareInt(rest(k), w(k)).forEach(function (n, i) { R[i][k] = n; }); }); PRODUCTS.forEach(function (p) { var n = rest('q:' + p.sku); if (n && T.length) shareInt(n, w('q:' + p.sku)).forEach(function (x, i) { if (x) R[i].qty[p.sku] = x; }); }); return R; }
 /* jours d'activité (0 = dimanche) : du lundi au samedi, sauf réglage du DCM. Tout le prorata des objectifs en dépend. */
 function workDays() { var w = (S.params || {}).workDays; return Array.isArray(w) && w.length ? w : [1, 2, 3, 4, 5, 6]; }
 var dayOf = function (ts) { return Math.floor(ts / DAY) * DAY; }, dayKey = function (ts) { return new Date(ts).toISOString().slice(0, 10); };
@@ -1278,9 +1369,11 @@ function caGoal(id, from, to) { if (!hasGoals(id)) return ((S.targets[id] || {})
    Commercial BBL : ses visites, les PDV et ventes de son portefeuille (ventes de ses structures comprises) ;
    structure : visites de son équipe, ses PDV, ses ventes (celles de ses commerciaux comprises) ; commercial de structure : ce qu'il a fait lui-même. */
 function goalItems(id, a, b, F) {
-  var o = org(id), cdi = !o && (user(id) || {}).role === 'CDI', inP = function (ts) { return ts >= a && ts < b; }, team = {};
+  var dir = String(id).indexOf('dir:') === 0 ? id.slice(4) : null, o = org(id), cdi = !o && (user(id) || {}).role === 'CDI', inP = function (ts) { return ts >= a && ts < b; }, team = {};
   if (o) { team['org:' + id] = 1; S.users.forEach(function (u) { if (u.role === 'CDI' && u.org === id) team[u.id] = 1; }); } else team[id] = 1;
   if (F) return goalFilter(goalItems(id, a, b), F);
+  // part faite en direct par la structure : tout ce qui n'est pas l'œuvre d'un de ses commerciaux
+  if (dir) return { V: S.visits.filter(function (v) { return inP(v.ts) && v.by === 'org:' + dir && !v.open && v.status !== 'contestée'; }), N: S.pdvs.filter(function (p) { return inP(p.created) && p.firstSale && !p.dupOf && p.org === dir && (user(p.createdBy) || {}).role !== 'CDI'; }), L: S.sales.filter(function (s) { return inP(s.ts) && s.seller === 'org:' + dir && !s.agent; }) };
   return { V: S.visits.filter(function (v) { return inP(v.ts) && team[v.by] && !v.open && v.status !== 'contestée'; }),
     N: S.pdvs.filter(function (p) { return inP(p.created) && p.firstSale && !p.dupOf && (o ? p.org : cdi ? p.createdBy : p.com) === id; }),
     L: S.sales.filter(function (s) { return inP(s.ts) && (o ? s.seller === 'org:' + id : cdi ? s.agent === id : s.by === id); }) };
@@ -1355,20 +1448,20 @@ function pilotPeriod(q, t) {
    net : consolidé avec les structures rattachées ; locs : stocks ; orgs : structures suivies en finance ; F : PDV retenus par les filtres. */
 function pilotScope(a, q) {
   q = q || {}; var nat = ['manager', 'dg', 'daf', 'gsenior'].indexOf(a.role) >= 0, pf = a.role === 'gest' ? (user(a.ref) || {}).pf || '?' : nat ? q.zone || null : null, id = q.act || (nat || a.role === 'gest' ? null : a.ref), o = id && org(id), u = id && !o ? user(id) : null; if (id && !o && !u) { id = null; if (!nat && a.role !== 'gest') { id = a.ref; o = org(id); u = o ? null : user(id); } }
-  var set = function (L) { var m = {}; L.forEach(function (x) { m[x] = 1; }); return m; }, cdisOf = function (L) { return S.users.filter(function (x) { return x.role === 'CDI' && L.indexOf(x.org) >= 0; }).map(function (x) { return x.id; }); }, ido = function (x) { return x.id; }, onLoc = function (x) { return 'org:' + x; };
+  var set = function (L) { var m = {}; L.forEach(function (x) { m[x] = 1; }); return m; }, cdisOf = function (L) { return S.users.filter(function (x) { return x.role === 'CDI' && L.indexOf(x.org) >= 0; }).map(function (x) { return x.id; }); }, ido = function (x) { return x.id; }, onLoc = function (x) { return 'org:' + x; }, oLocs = function (L) { return [].concat.apply([], L.map(orgLocs)); };
   var sc = { id: id, sku: q.sku && PRODUCTS.some(function (p) { return p.sku === q.sku; }) ? q.sku : null, F: null, net: null }, S_, V_, P_;
-  if (u && u.role === 'CDI') { sc.kind = 'cdi'; sc.name = u.name; sc.ids = sc.vids = [id]; sc.orgs = []; sc.locs = [onLoc(u.org)];
+  if (u && u.role === 'CDI') { sc.kind = 'cdi'; sc.name = u.name; sc.ids = sc.vids = [id]; sc.orgs = []; sc.locs = [cdiLoc(u)];
     var mine = {}; S.sales.forEach(function (s) { if (s.agent === id) mine[s.buyer] = 1; }); S.visits.forEach(function (v) { if (v.by === id) mine[v.pdv] = 1; });
     S_ = function (s) { return s.agent === id; }; V_ = function (v) { return v.by === id; }; P_ = function (p) { return cdiOf(p) === id || (!p.cdi && !!mine[p.id]); }; }
-  else if (u) { sc.kind = 'com'; sc.name = u.name; sc.ids = sc.vids = [id]; sc.orgs = ACTORS().filter(function (x) { return x.com === id; }).map(ido); sc.locs = ['com:' + id].concat(sc.orgs.map(onLoc)); var tm = set([id].concat(sc.orgs.map(onLoc), cdisOf(sc.orgs)));
+  else if (u) { sc.kind = 'com'; sc.name = u.name; sc.ids = sc.vids = [id]; sc.orgs = ACTORS().filter(function (x) { return x.com === id; }).map(ido); sc.locs = ['com:' + id].concat(oLocs(sc.orgs)); var tm = set([id].concat(sc.orgs.map(onLoc), cdisOf(sc.orgs)));
     S_ = function (s) { return s.by === id; }; V_ = function (v) { return v.by === id; }; P_ = function (p) { return p.com === id; }; sc.direct = function (s) { return s.seller === 'com:' + id; }; if (sc.orgs.length) sc.net = { visit: function (v) { return !!tm[v.by]; }, sale: S_ }; }
-  else if (o) { sc.kind = 'org'; sc.name = shortName(id); sc.ids = sc.vids = [id]; sc.orgs = [id]; sc.locs = [onLoc(id)]; var team = set([onLoc(id)].concat(cdisOf([id])));
+  else if (o) { sc.kind = 'org'; sc.name = shortName(id); sc.ids = sc.vids = [id]; sc.orgs = [id]; sc.locs = orgLocs(id); var team = set([onLoc(id)].concat(cdisOf([id])));
     S_ = function (s) { return s.seller === 'org:' + id; }; V_ = function (v) { return !!team[v.by]; }; P_ = function (p) { return p.org === id; }; }
   else if (pf) { sc.kind = 'pf'; sc.name = (pfById(pf) || {}).name || 'Portefeuille'; sc.orgs = ACTORS().filter(function (x) { return x.pf === pf; }).map(ido); sc.ids = sc.vids = sc.orgs; var pl = set(sc.orgs.map(onLoc)), pt = set(sc.orgs.map(onLoc).concat(cdisOf(sc.orgs))), po = set(sc.orgs);
-    sc.locs = S.users.filter(function (x) { return x.role === 'GEST' && x.pf === pf && (nat || x.id === a.ref); }).map(function (x) { return 'gst:' + x.id; }).concat(uniqBy(ACTORS().filter(function (x) { return x.pf === pf && x.com && user(x.com); }).map(function (x) { return x.com; }).concat(comsOfPf(pf).map(ido)), function (x) { return 'com:' + x; }), sc.orgs.map(onLoc));
+    sc.locs = S.users.filter(function (x) { return x.role === 'GEST' && x.pf === pf && (nat || x.id === a.ref); }).map(function (x) { return 'gst:' + x.id; }).concat(uniqBy(ACTORS().filter(function (x) { return x.pf === pf && x.com && user(x.com); }).map(function (x) { return x.com; }).concat(comsOfPf(pf).map(ido)), function (x) { return 'com:' + x; }), oLocs(sc.orgs));
     S_ = function (s) { return !!pl[s.seller]; }; V_ = function (v) { return !!pt[v.by]; }; P_ = function (p) { return !!po[p.org]; }; }
   else { sc.kind = 'nat'; sc.name = 'National'; sc.orgs = ACTORS().map(ido); var C = COMS().map(ido); sc.coms = C; sc.ids = C; sc.vids = C.concat(sc.orgs);
-    sc.locs = ['dir'].concat(S.users.filter(function (x) { return x.role === 'GEST' && x.status !== 'inactif'; }).map(function (x) { return 'gst:' + x.id; }), S.users.filter(function (x) { return x.role === 'COM' && (x.status !== 'inactif' || totalUnits('com:' + x.id)); }).map(function (x) { return 'com:' + x.id; }), sc.orgs.map(onLoc));
+    sc.locs = ['dir'].concat(S.users.filter(function (x) { return x.role === 'GEST' && x.status !== 'inactif'; }).map(function (x) { return 'gst:' + x.id; }), S.users.filter(function (x) { return x.role === 'COM' && (x.status !== 'inactif' || totalUnits('com:' + x.id)); }).map(function (x) { return 'com:' + x.id; }), oLocs(sc.orgs));
     S_ = V_ = P_ = function () { return true; }; }
   if (q.reg || q.city || q.cmn || q.type || q.cls) { sc.F = {}; S.pdvs.forEach(function (d) { var p = d.dupOf && pdv(d.dupOf) || d; if ((!q.reg || regionOf(p.city) === q.reg) && (!q.city || p.city === q.city) && (!q.cmn || p.commune === q.cmn) && (!q.type || p.type === q.type) && (!q.cls || p.classe === q.cls)) sc.F[d.id] = 1; }); }
   var F = sc.F, wrapS = function (f) { return function (s) { return (!F || F[s.buyer]) && f(s); }; }, wrapV = function (f) { return function (v) { return !v.open && v.status !== 'contestée' && (!F || F[v.pdv]) && f(v); }; };
@@ -1526,7 +1619,7 @@ function bizScan(t, act) {
   var g = function (k) { return G[k] || (G[k] = { a: 0, b: 0, ca: 0, cb: 0, n: 0, m: 0 }); }, late = function (k, s, x, c) { var d = due[k] || (due[k] = { ts: s.ts, x: 0, c: c, s: s }); if (s.ts < d.ts) { d.ts = s.ts; d.s = s; } if (t - s.ts >= (ret + 1) * DAY) d.x += x; };
   S.sales.forEach(function (s) {
     var ks = ['nat', s.by, s.agent]; if (s.seller.indexOf('org:') === 0) ks.push(s.seller.slice(4)); if (s.ts >= t1 && s.ts <= t) { ks.forEach(function (k) { if (!k) return; var x = g(k); if (s.ts >= t0) { x.a += s.amount; x.ca += s.cost || 0; x.n++; } else { x.b += s.amount; x.cb += s.cost || 0; x.m++; } }); s.lines.forEach(function (l) { var x = g('sku:' + l.sku); if (s.ts >= t0) { x.a += l.total; x.n++; } else { x.b += l.total; x.m++; } }); }
-    ks.forEach(function (k) { if (k && !(lastBy[k] >= s.ts)) lastBy[k] = s.ts; }); var b = key(s.buyer), q = pan[b] || (pan[b] = [0, 0]); q[0] += s.amount; q[1]++; if (!(last[b] >= s.ts)) last[b] = s.ts; s.lines.forEach(function (l) { var z = s.seller + '|' + l.sku; if (!(out[z] >= s.ts)) out[z] = s.ts; });
+    ks.forEach(function (k) { if (k && !(lastBy[k] >= s.ts)) lastBy[k] = s.ts; }); var b = key(s.buyer), q = pan[b] || (pan[b] = [0, 0]); q[0] += s.amount; q[1]++; if (!(last[b] >= s.ts)) last[b] = s.ts; s.lines.forEach(function (l) { var z = saleLoc(s) + '|' + l.sku; if (!(out[z] >= s.ts)) out[z] = s.ts; });
     if (s.seller.indexOf('org:') === 0 && s.status !== 'soldée' && s.amount > s.reversed) late('o|' + s.seller.slice(4), s, s.amount - s.reversed); var op = saleOpen(s); if (op) late('p|' + b + '|' + s.seller, s, op); });
   var drop = function (k, id, a, b, okB, zero, c, x) { if (okB && b > 0) put(k, id, r1((b - a) / b * 100), c, x); else if (zero && act[k + '|' + id]) H[k + '|' + id] = 1; };
   var per = { months: [ym], w: ymRange(ym), cut: dayOf(t) }, tr = dayOf(t) - 1, sum = goalInds()[2], ix = visitIndex(), M = { role: 'manager', ref: 'mgr1' }, V = {}; S.visits.forEach(function (v) { if (v.open || v.status === 'contestée' || v.ts < t1 || v.ts > t || !soldVisit(v)) return; var z = V[v.by] || (V[v.by] = [0, 0]); z[v.ts >= t0 ? 0 : 1]++; });
@@ -1545,7 +1638,7 @@ function bizScan(t, act) {
   Object.keys(due).forEach(function (k) { var d = due[k], z = k.split('|'), n = Math.floor((t - d.ts) / DAY) - ret, c, p = PD[z[1]], o = org(z[1]); if (n < 1) return; if (z[0] === 'o') { if (!o) return; c = { org: o.id, com: o.com, name: shortName(o.id) }; } else { if (!p) return; c = ofP(p); if (z[2].indexOf('com:') === 0) { c.com = z[2].slice(4); c.cdi = null; } else { c.org = z[2].slice(4); c.cdi = d.s.agent || c.cdi; } } put('recouv', k.slice(2), n, c, { base: d.ts + ret * DAY, imp: Math.round(d.x), sel: z[2] || null }); });
   // stocks : autonomie au rythme des 28 derniers jours ; durée sans sortie depuis que le stock n'est plus vide
   S.moves.forEach(function (m) { if (m.shipTs && !m.sale && m.type !== T_ADJ) m.lines.forEach(function (l) { var z = m.from + '|' + l.sku; if (!(out[z] >= m.shipTs)) out[z] = m.shipTs; }); }); var bal = {}, run = {}; for (var i = (S.ledger || []).length - 1; i >= 0; i--) { var e = S.ledger[i]; if (e.b && e.b !== 'stock') continue; var zk = e.loc + '|' + e.sku; if (run[zk]) continue; if (bal[zk] == null) bal[zk] = stockOf(e.loc)[e.sku] || 0; bal[zk] -= e.d; if (bal[zk] <= 0) run[zk] = e.ts; }
-  pilotStock(pilotScope(M), t0, t, t).rows.forEach(function (r) { var o = r.loc.indexOf('org:') === 0 && org(r.loc.slice(4)), u = /^(com|gst):/.test(r.loc) && user(r.loc.slice(4)), c = { loc: r.loc, sku: r.sku, name: locName(r.loc) + ' · ' + P(r.sku).short, org: o ? o.id : null, com: o ? o.com : u && u.role === 'COM' ? u.id : null, gst: u && u.role === 'GEST' ? u.id : null, pf: u && u.role === 'GEST' ? u.pf : null }, id = r.loc + '|' + r.sku, pr = P(r.sku).pv / P(r.sku).upp, sells = !!(o || c.com);
+  pilotStock(pilotScope(M), t0, t, t).rows.forEach(function (r) { var cu = isCdiLoc(r.loc) && user(r.loc.slice(4)), o = cu ? org(cu.org) : r.loc.indexOf('org:') === 0 && org(r.loc.slice(4)), u = /^(com|gst):/.test(r.loc) && user(r.loc.slice(4)), c = { loc: r.loc, sku: r.sku, name: locName(r.loc) + ' · ' + P(r.sku).short, cdi: cu ? cu.id : null, org: o ? o.id : null, com: o ? o.com : u && u.role === 'COM' ? u.id : null, gst: u && u.role === 'GEST' ? u.id : null, pf: u && u.role === 'GEST' ? u.pf : null }, id = r.loc + '|' + r.sku, pr = P(r.sku).pv / P(r.sku).upp, sells = !!(o || c.com);
     if (r.known && r.cov != null) put('stock', id, r1(r.cov), c, { imp: sells ? Math.round(Math.max(0, 7 - r.cov) * r.use * pr) : null, cmp: [r1(r.avail / P(r.sku).upp), r1(r.use / P(r.sku).upp)] }); if (r.stock > 0) { var b = Math.max(out[id] || 0, run[id] || 0) || S.params.bizAt || t; put('dort', id, suiviDays(b, t), c, { base: b, imp: Math.round(r.stock * pr) }); } });
   return { C: C, H: H, ym: ym, PD: PD };
 }
@@ -1656,7 +1749,7 @@ function pilotRank(ids, per, k, t, sc) {
 var COV_RISK = 7, COV_SLOW = 60;
 function pilotStock(sc, a, b, t) {
   t = t || now(); var In = {}, m28 = t - 28 * DAY, C = {}, G = {}, cell = function (M, k) { return M[k] || (M[k] = { sold: 0, inn: 0, out: 0, use: 0 }); }, each = function (k, sku, f) { f(cell(C, k + '|' + sku)); }; sc.locs.forEach(function (l) { In[l] = 1; });
-  S.sales.forEach(function (s) { if (!In[s.seller]) return; s.lines.forEach(function (l) { [cell(C, s.seller + '|' + l.sku), cell(G, l.sku)].forEach(function (c) { if (s.ts >= a && s.ts < b) c.sold += l.units; if (s.ts >= m28) c.use += l.units; }); }); });
+  S.sales.forEach(function (s) { var sl = saleLoc(s); if (!In[sl]) return; s.lines.forEach(function (l) { [cell(C, sl + '|' + l.sku), cell(G, l.sku)].forEach(function (c) { if (s.ts >= a && s.ts < b) c.sold += l.units; if (s.ts >= m28) c.use += l.units; }); }); });
   S.moves.forEach(function (m) { if (m.type === T_ADJ || m.sale || m.noStock || m.type === T_DEFOUT || m.type === T_DESTR || m.type === T_REGUL) return;
     if (m.shipTs && In[m.from]) m.lines.forEach(function (l) { [cell(C, m.from + '|' + l.sku)].concat(In[m.to] ? [] : [cell(G, l.sku)]).forEach(function (c) { if (m.shipTs >= a && m.shipTs < b) c.out += l.units; if (m.shipTs >= m28) c.use += l.units; }); });
     if (m.recTs && In[m.to] && m.recTs >= a && m.recTs < b) m.lines.forEach(function (l) { [cell(C, m.to + '|' + l.sku)].concat(In[m.from] ? [] : [cell(G, l.sku)]).forEach(function (c) { c.inn += l.received == null ? l.units : l.received; }); }); });
@@ -1725,12 +1818,14 @@ function pilotAlerts(a, t) {
   if (!stockOnly && r !== 'daf') { var W = t - 7 * DAY, cats = pilotCats(sc), L = (nat ? [] : [a.ref]); cats.forEach(function (c) { if (!nat || (c.k !== 'cpa' && c.k !== 'cdi')) L = L.concat(c.ids); });
     L.forEach(function (id) { var own = id === a.ref, n = own ? 'Vous' : nm(id), to = { act: id };
       var c = contractOf(id); if (c && t - c.start < 7 * DAY) return; var I = goalItems(id, W, t + 1); if (!I.V.length) add(2, 'Aucune visite depuis 7 jours', n, to); }); }
-  if (r === 'distributeur' || r === 'partenaire' || r === 'manager') { var ym0 = ymOf(t), LB = { afaire: 'à répartir entre les commerciaux', ajuster: 'répartition différente de l’objectif du DCM' }; (r === 'manager' ? sc.orgs : [a.ref]).forEach(function (id) { [ym0, ymAdd(ym0, 1)].forEach(function (m) { var x = goalSplitOf(id, m).st; if (LB[x]) add(r === 'manager' ? 3 : m === ym0 ? 1 : 2, 'Objectifs à répartir', (r === 'manager' ? nm(id) + ' · ' : '') + m.slice(5) + '/' + m.slice(0, 4) + ' · ' + LB[x], { split: id, ym: m }); }); }); }
+  if (r === 'distributeur' || r === 'partenaire' || r === 'manager') { var ym0 = ymOf(t), LB = { afaire: 'à répartir entre les commerciaux', ajuster: 'répartition supérieure à l’objectif du DCM', reste: 'une partie reste à décliner ou à porter en direct' }; (r === 'manager' ? sc.orgs : [a.ref]).forEach(function (id) { [ym0, ymAdd(ym0, 1)].forEach(function (m) { var x = goalSplitOf(id, m).st; if (LB[x]) add(r === 'manager' ? 3 : m === ym0 && x !== 'reste' ? 1 : 2, 'Objectifs à répartir', (r === 'manager' ? nm(id) + ' · ' : '') + m.slice(5) + '/' + m.slice(0, 4) + ' · ' + LB[x], { split: id, ym: m }); }); }); }
   if (r !== 'daf') { var K = pilotStock(sc, per.a, t, t), g2 = function (A) { var m = {}; A.forEach(function (x) { (m[x.loc] || (m[x.loc] = [])).push(P(x.sku).short); }); return m; }, txt = function (l, A) { return (l === me || (r === 'cdi') ? 'Votre stock' : locName(l)) + ' · ' + A.slice(0, 3).join(', ') + (A.length > 3 ? ' et ' + (A.length - 3) + ' autre(s)' : ''); }, nb = function (A) { return A.filter(function (x) { return !BK[x.loc + '|' + x.sku]; }); }, ru = g2(nb(K.rupt)), ri_ = g2(nb(K.risk));
     Object.keys(ru).forEach(function (l) { add(1, 'Rupture de stock', txt(l, ru[l]), { loc: l }); }); Object.keys(ri_).forEach(function (l) { add(2, 'Risque de rupture', txt(l, ri_[l]), { loc: l }); });
-    if (r !== 'cdi') K.wait.forEach(function (m) { var act = m.status === 'en attente' ? m.from === me && m.type !== T_ADJ && r !== 'manager' : m.to === me && (handWait(m) || m.status === 'en transit') || (m.from === me && m.status === 'approuvé' && !m.hand), age = t - (m.shipTs || m.appTs || m.ts); if (m.sale && !act) return;
+    K.wait.forEach(function (m) { if (r === 'cdi' && m.from !== me && m.to !== me) return; var act = m.status === 'en attente' ? m.from === me && m.type !== T_ADJ && r !== 'manager' : m.to === me && (handWait(m) || m.status === 'en transit') || (m.from === me && m.status === 'approuvé' && !m.hand), age = t - (m.shipTs || m.appTs || m.ts); if (m.sale && !act) return;
       if (act) add(m.urgent ? 1 : 2, m.status === 'en attente' ? 'Demande à traiter' : m.status === 'en transit' || m.hand ? 'Livraison à réceptionner' : 'Envoi à expédier', m.id + ' · ' + locName(m.from) + ' → ' + locName(m.to), { mv: m.id }); else if (age > HO) add(2, 'Approvisionnement en retard', m.id + ' · ' + locName(m.to) + ' · ' + m.status + ' depuis ' + Math.round(age / DAY) + ' jours', { mv: m.id }); });
-    if (!nat) K.gaps.forEach(function (m) { add(1, 'Écart de stock', m.id + ' · ' + locName(m.to), { mv: m.id }); }); }
+    if (!nat) K.gaps.forEach(function (m) { if (r !== 'cdi' || m.from === me || m.to === me) add(1, 'Écart de stock', m.id + ' · ' + locName(m.to), { mv: m.id }); }); }
+  // comptes commerciaux des structures : demandes à décider ; suppressions en cours, avec ce qu'il reste à faire
+  (S.acctReqs || []).forEach(function (x) { if (x.status === 'en attente' && acctCan(a, x)) add(1, 'Demande de compte à valider', x.kind + ' · ' + x.name + ' · ' + shortName(x.org), { req: x.id }); if (x.kind !== 'suppression' || x.status !== 'validée' || x.closedTs || (r !== 'commercial' && x.org !== a.ref)) return; var z = cdiSteps(x); add(r === 'commercial' ? 3 : 2, 'Suppression de compte en cours', x.name + ' · ' + [z.stock ? '' : 'stock à récupérer', z.fin ? '' : 'situation financière à régler'].filter(Boolean).join(', '), { req: x.id }); });
   // alertes business : une par une ; celles des PDV regroupées pour la direction et les gestionnaires
   var BG = {}, bl = function (x) { return 4 - x.lv; }; BA.forEach(function (x) { if (x.k === 'visite') return; if (x.k === 'dort' || (x.pdv && (nat || r === 'gest'))) { var g = x.k + '|' + x.lv; (BG[g] || (BG[g] = [])).push(x); return; } if (x.pdv && (BG[x.k] = (BG[x.k] || 0) + 1) > 10) return; add(bl(x), bizDef(x.k).l, (x.name === shortName(a.ref) || (x.cdi || x.com) === a.ref && !x.org && !x.pdv ? 'Vous' : x.name) + ' · ' + bizVal(x), { biz: x.id }); });
   Object.keys(BG).forEach(function (g) { var Z = BG[g]; if (!Array.isArray(Z)) return; add(bl(Z[0]), bizDef(Z[0].k).l, Z.length + (Z[0].k === 'dort' ? ' stock(s) : ' : ' PDV : ') + Z.slice(0, 3).map(function (x) { return x.name; }).join(', ') + (Z.length > 3 ? '…' : ''), { tab: 'ins', bk: Z[0].k, blv: String(Z[0].lv) }); });
@@ -1751,7 +1846,7 @@ function runCommand(cmd, payload, actor) {
   var f = CMD[cmd]; must(f, 'Opération inconnue : ' + cmd);
   // profils en consultation (gestionnaires) : refus par défaut, quelle que soit la commande
   if (actor && READ_ONLY_ROLES[actor.role] && !READ_ONLY_ROLES[actor.role][cmd]) fail('Action non autorisée pour votre profil (consultation uniquement).');
-  if (actor && actor.role === 'cdi') { var iu = user(actor.ref); must(iu && iu.status !== 'inactif', 'Votre compte a été désactivé par votre structure.'); }
+  if (actor && actor.role === 'cdi') { var iu = user(actor.ref); must(iu && !iu.pend, 'Votre compte attend la validation du commercial BBL de votre structure.'); must(iu.status !== 'inactif', 'Votre compte est désactivé.'); must(iu.status !== 'suppression' || closingAllows(cmd, payload || {}, iu), 'Suppression de votre compte en cours : seuls le retour de votre stock et vos recouvrements sont possibles.'); }
   payload = payload || {};
   // idempotence : une opération retransmise (hors connexion, réponse perdue) n'est appliquée qu'une seule fois
   var op = payload.opId ? String(payload.opId).slice(0, 60) : null; S.opLog = S.opLog || [];
@@ -1759,7 +1854,7 @@ function runCommand(cmd, payload, actor) {
   if (S.opLog.length && typeof S.opLog[0] !== 'object') S.opLog = S.opLog.map(function (x) { return { op: x }; });
   if (op && S.opLog.some(function (x) { return x.op === op; })) return { dup: true, quiet: false, msg: 'Opération déjà synchronisée (aucun doublon créé)' };
   var prev = ACTOR; ACTOR = { role: actor.role, ref: actor.ref, name: actor.name || null };
-  try { ACTOR.name = actorName(ACTOR) + (actor.login ? ' [' + actor.login + ']' : ''); var r = f(payload, ACTOR) || {};
+  try { ACTOR.name = actorName(ACTOR) + (actor.login ? ' [' + actor.login + ']' : ''); var r = f(payload, ACTOR) || {}; if (S.acctReqs && S.acctReqs.length) { var shut = closingSweep(); if (shut.length) r.team = (r.team || []).concat(shut); }
     if (op) { S.opLog.push({ op: op }); if (S.opLog.length > 20000) S.opLog.splice(0, S.opLog.length - 20000); } return r; }
   finally { ACTOR = prev; }
 }
@@ -1821,8 +1916,10 @@ function viewParts(st, a, light) {
       pdvIds = st.pdvs.filter(function (p) { return p.org === oid; }).map(function (p) { return p.id; });
       st.users.forEach(function (u) { if (u.org === oid || u.id === me.com || (u.role === 'GEST' && me.pf && u.pf === me.pf && u.status !== 'inactif')) userIds.push(u.id); }); } // + sa gestionnaire (qui l'approvisionne)
     else if (a.role === 'pdv') { var x = pdv(a.ref) || {}; orgIds = [x.org]; locs = ['org:' + x.org]; pdvIds = [a.ref]; userIds.push(x.com); }
+    // stocks confiés aux commerciaux : visibles de leur structure et de son commercial BBL ; un commercial de structure ne voit que le sien
+    if (a.role === 'cdi') locs = (user(a.ref) || {}).own ? ['cdi:' + a.ref] : locs.concat(['cdi:' + a.ref]); else if (a.role !== 'pdv') st.users.forEach(function (u) { if (u.role === 'CDI' && orgIds.indexOf(u.org) >= 0) locs.push('cdi:' + u.id); });
     var L = setOf(locs), O = setOf(orgIds), PV = setOf(pdvIds), U = setOf(userIds);
-    var myLoc = actorLoc(a);
+    var myLoc = actorLoc(a), sLoc = sellerLoc(a), notMine = function (l) { return isCdiLoc(l) && l !== myLoc; };
     var sk = a.role === 'pdv' ? [] : scopeKeys(a) || []; var SK = setOf(sk);
     var NK = setOf(notifKeysOf(a));
     R.sig.push(locs, orgIds, pdvIds, userIds, myLoc, sk, notifKeysOf(a));
@@ -1832,12 +1929,12 @@ function viewParts(st, a, light) {
     v.contracts = st.contracts.filter(function (c) { return O(c.org); }); if (!full) v.contracts = v.contracts.map(a.role === 'commercial' ? pubContract : function (c) { return { id: c.id, org: c.org, start: c.start, end: c.end, pvs: c.pvs, convs: pubConvs(c) }; });
     v.attachHist = []; v.stock = {}; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { v[k] = {}; });
     locs.forEach(function (l) { if (st.stock[l]) v.stock[l] = st.stock[l]; ['res', 'quar', 'defst', 'lit'].forEach(function (k) { if (st[k] && st[k][l]) v[k][l] = st[k][l]; }); });
-    R.colls.moves = { f: function (m) { return L(m.from) || L(m.to) || PV(m.to); }, m: function (m) {
+    R.colls.moves = { f: a.role === 'cdi' ? function (m) { return !notMine(m.from) && !notMine(m.to) && (L(m.from) || L(m.to) || PV(m.to)); } : function (m) { return L(m.from) || L(m.to) || PV(m.to); }, m: function (m) {
       if (a.role === 'pdv' && m.to !== a.ref) return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: '—', status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: '—' };
-      if (a.role === 'cdi') return { id: m.id, ts: m.ts, type: m.type, from: m.from, to: m.to, status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: m.by, sale: m.sale };
+      if (a.role === 'cdi') return m.from === myLoc || m.to === myLoc ? pubMove(m) : { id: m.id, ts: m.ts, type: m.type, from: m.from, to: m.to, status: m.status, lines: m.lines, noStock: m.noStock, hist: [], by: m.by, sale: m.sale };
       return full ? m : pubMove(m); } };
     if (a.role === 'pdv') R.colls.sales = { f: function (s) { return s.buyer === a.ref; }, m: function (s) { return { id: s.id, ts: s.ts, seller: s.seller, buyer: s.buyer, lines: s.lines.map(function (l) { return { sku: l.sku, units: l.units, price: l.price, total: l.total }; }), amount: s.amount, packs: s.packs, deliv: s.deliv, status: '', reversed: 0, kind: s.kind }; } };
-    else if (a.role === 'cdi') R.colls.sales = { f: function (s) { return s.seller === myLoc && s.agent === a.ref; }, m: function (s) { s = pubSale(s); s.reversed = 0; s.status = ''; return s; } };
+    else if (a.role === 'cdi') R.colls.sales = { f: function (s) { return s.seller === sLoc && s.agent === a.ref; }, m: function (s) { s = pubSale(s); s.reversed = 0; s.status = ''; return s; } };
     else R.colls.sales = { f: function (s) { return L(s.seller) || PV(s.buyer) || (a.role === 'commercial' && s.by === a.ref); }, m: full ? undefined : pubSale };
     if (a.role === 'distributeur' || a.role === 'partenaire') {
       R.colls.comm = { f: function (c) { return c.ben === a.ref; } };
@@ -1868,11 +1965,12 @@ function viewParts(st, a, light) {
     R.colls.suivi = a.role === 'pdv' ? NONE : a.role === 'cdi' ? { f: function (x) { return x.cdi === a.ref || x.by === a.ref; } } : a.role === 'commercial' ? { f: function (x) { return PV(x.pdv) || x.com === a.ref; } } : { f: function (x) { return x.org === a.ref; } };
     // alertes business : celles du périmètre, et seulement les natures que le profil peut connaître (jamais la marge sans droit sur les prix de cession)
     var BS = function (x) { return a.role !== 'pdv' && bizSees(a.role, x.k); }; R.colls.biz = { f: a.role === 'cdi' ? function (x) { return x.cdi === a.ref && BS(x); } : a.role === 'commercial' ? function (x) { return x.com === a.ref && BS(x); } : function (x) { return x.org === a.ref && BS(x); } };
+    R.colls.acctReqs = a.role === 'pdv' || a.role === 'cdi' ? NONE : { f: function (x) { return O(x.org); } };
     R.colls.bizLog = NONE; R.colls.absences = a.role === 'pdv' ? NONE : { f: function (x) { return x.user === a.ref || (a.role !== 'cdi' && !!x.org && O(x.org)); } };
     R.colls.losses = { f: function (l) { return L(l.loc); }, m: full ? undefined : pubLoss }; if (!full) R.colls.defects.m = pubDefect;
     R.colls.alerts = { f: function (al) { return PV(al.target) || L(al.target); } };
     R.colls.notifs = { f: function (n) { return NK(n.to); } };
-    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || (a.role !== 'pdv' && a.role !== 'cdi' && (O(k) || SK(k)))) v.targets[k] = st.targets[k]; }); // jamais les objectifs du commercial BBL
+    v.targets = {}; Object.keys(st.targets).forEach(function (k) { if (k === a.ref || (a.role !== 'pdv' && a.role !== 'cdi' && (O(k) || SK(k) || (k.indexOf('dir:') === 0 && O(k.slice(4)))))) v.targets[k] = st.targets[k]; }); // jamais les objectifs du commercial BBL
     R.colls.ledger = { f: function (e) { return L(e.loc); }, tail: 3000 };
     if (a.role === 'commercial') { // « Mes distributeurs / partenaires » (consultation) : nom du portefeuille et des gestionnaires de chaque structure supervisée
       var pfs = {}; if ((user(a.ref) || {}).pf) pfs[user(a.ref).pf] = 1; v.orgs.forEach(function (o) { if (o.pf) pfs[o.pf] = 1; });
@@ -1889,7 +1987,7 @@ function viewParts(st, a, light) {
    V7.0 — CAHIER DES CHARGES DU 26/11/2026 : sections 19 (rapports), 20 (horaires), 21 (visibilité)
    Toutes les règles ci-dessous sont exécutées par le serveur ; le navigateur n'envoie que des intentions.
    ===================================================================================================== */
-var SCHEMA = 80; // sous-version des données (migration additive, sans perte) — 71 : visibilité/horaires ; 72 : portefeuilles des gestionnaires ; 73 : « Directrice Communication », zones de travail, empreintes photo des PDV ; 74 : stock des gestionnaires ; 75 : recouvrement auprès des PDV ; 76 : partenaires sans distributeurs, prix conventionnels par structure ; 77 : recouvrements confirmés par la gestionnaire
+var SCHEMA = 81; // sous-version des données (migration additive, sans perte) — 71 : visibilité/horaires ; 72 : portefeuilles des gestionnaires ; 73 : « Directrice Communication », zones de travail, empreintes photo des PDV ; 74 : stock des gestionnaires ; 75 : recouvrement auprès des PDV ; 76 : partenaires sans distributeurs, prix conventionnels par structure ; 77 : recouvrements confirmés par la gestionnaire
 var VIS_PHOTO_MSG = "Veuillez prendre une photo du support de visibilité déployé avant de passer à l'étape suivante.";
 var VIS_STATES = ['bon', 'moyen', 'dégradé'];
 var VF = ['recv', 'avail', 'res', 'out', 'dep', 'lost', 'dmg'];
@@ -1928,6 +2026,8 @@ function upgrade71(st) {
   if (st.params) st.params.versementValidation = true;
   st.recouv.forEach(function (r) { if (r.via) return; var u = (st.users || []).find(function (z) { return z.id === r.by; }); r.via = u && u.role === 'CDI' && r.status === 'à confirmer' ? 'org' : 'gest'; if (r.status !== 'confirmé' || r.confKey) return;
     var n = String(r.confBy || '').split(' [')[0], G = (st.users || []).filter(function (z) { return z.role === 'GEST'; }), pf = recouvPf(r, st), g = G.find(function (z) { return z.name === n; }) || G.find(function (z) { return pf && z.pf === pf; }); if (g) r.confKey = g.id; });
+  // schéma 81 : demandes de création et de suppression des comptes commerciaux (liste vide ; les commerciaux déjà actifs le restent)
+  st.acctReqs = st.acctReqs || [];
   // date de la première visite de chaque PDV, reprise de l'historique des visites
   var fv = {}; (st.visits || []).forEach(function (v) { if (!v.open && v.status !== 'contestée' && v.ts && (!fv[v.pdv] || v.ts < fv[v.pdv])) fv[v.pdv] = v.ts; }); (st.pdvs || []).forEach(function (p) { if (!p.firstVisit && fv[p.id]) p.firstVisit = fv[p.id]; });
   if (from >= 71) { st.schema = SCHEMA; st.upgradedAt = now(); return st; }
@@ -2387,7 +2487,7 @@ var STOCK_CMDS = { notifRead: 1, mvRequest: 1, mvApprove: 1, mvRefuse: 1, mvShip
 var READ_ONLY_ROLES = { gsenior: Object.assign({ bizAct: 1 }, STOCK_CMDS), gest: Object.assign({ recouvConfirm: 1, recouvReject: 1, versementConfirm: 1, versementReject: 1, bizAct: 1 }, STOCK_CMDS) };
 /* qui approvisionne qui : la ou les gestionnaires du portefeuille de la structure ; pour un commercial, celles des structures qu'il supervise */
 function suppliersOf(loc) {
-  if (!loc) return []; var pfs = [];
+  if (!loc) return []; var pfs = []; if (isCdiLoc(loc)) { var iu = user(loc.slice(4)); return iu && org(iu.org) ? ['org:' + iu.org] : []; }
   if (loc.indexOf('org:') === 0) { var o = org(loc.slice(4)); if (o && o.pf) pfs = [o.pf]; }
   else if (loc.indexOf('com:') === 0) { var cu = user(loc.slice(4)); if (cu && cu.pf) pfs.push(cu.pf); // rattachement direct du commercial (en premier), puis les structures qu'il supervise
     S.orgs.forEach(function (o) { if (o.com === loc.slice(4) && o.pf && pfs.indexOf(o.pf) < 0) pfs.push(o.pf); }); }
@@ -2419,7 +2519,7 @@ function portfolioSummary(pf, noComm) { // noComm : profil qui n'a pas à voir l
       ca30: sales30.reduce(function (a, s) { return a + s.amount; }, 0), packs30: Math.round(sales30.reduce(function (a, s) { return a + s.packs; }, 0)),
       enc30: cashVers().filter(function (v) { return v.org === o.id && t - (v.confTs || v.ts) < 30 * DAY; }).reduce(function (a, v) { return a + v.amount; }, 0),
       due: dueOf(o.id), overdue: overdueOf(o.id), commDue: S.comm.filter(function (c) { return c.ben === o.id && c.state !== 'réglée'; }).reduce(function (a, c) { return a + c.amount; }, 0),
-      commPaid: S.payments.filter(function (p) { return p.ben === o.id; }).reduce(function (a, p) { return a + p.amount; }, 0), stockPacks: Math.round(totalUnits(loc) / PK) }; });
+      commPaid: S.payments.filter(function (p) { return p.ben === o.id; }).reduce(function (a, p) { return a + p.amount; }, 0), stockPacks: Math.round(orgLocs(o.id).reduce(function (n, l) { return n + totalUnits(l); }, 0) / PK) }; });
   if (noComm) rows.forEach(function (r) { delete r.commDue; delete r.commPaid; });
   var tot = {}; ['pdvs', 'ca30', 'packs30', 'enc30', 'due', 'overdue'].concat(noComm ? [] : ['commDue', 'commPaid'], ['stockPacks']).forEach(function (k) { tot[k] = rows.reduce(function (a, r) { return a + r[k]; }, 0); });
   var p = pf ? pfById(pf) : null;
@@ -2504,7 +2604,7 @@ var emptyVis = function (st) { var V = st.vis || visBlank(); return { gammes: V.
 /* vues des gestionnaires (le module visibilité n'est pas ouvert aux gestionnaires : 21.14 « aucun accès spécifique à ce stade ») */
 function gestParts(st, a, R, done, setV) {
   var pf = pfOf(a); var oids = pfOrgIds(pf);
-  var O = setOf(oids), locs = oids.map(function (x) { return 'org:' + x; }).concat(pf ? ['gst:' + a.ref] : []), L = setOf(locs); // + son propre stock
+  var O = setOf(oids), locs = oids.map(function (x) { return 'org:' + x; }).concat(st.users.filter(function (u) { return u.role === 'CDI' && O(u.org); }).map(function (u) { return 'cdi:' + u.id; })).concat(pf ? ['gst:' + a.ref] : []), L = setOf(locs); // + son propre stock
   var pdvIds = st.pdvs.filter(function (p) { return O(p.org); }).map(function (p) { return p.id; }), PV = setOf(pdvIds);
   var cdis = st.users.filter(function (u) { return u.role === 'CDI' && O(u.org); }).map(function (u) { return u.id; }), K = setOf(locs.concat(cdis));
   var v = blankState(st.demo); setV(v); v.v = st.v; v.params = st.params; v.products = pubProducts(st); v.created = st.created; v.role = 'gest';
@@ -2591,4 +2691,4 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { PDV_TYPE
   T: { ADJ: T_ADJ, RET: T_RET, ENTRY: T_ENTRY, DEFOUT: T_DEFOUT }, actorLoc: actorLoc, notifKeysOf: notifKeysOf, pdvStatus: pdvStatus, cessPrice: cessPrice,
   // V7.0 détaillée
   upgrade71: upgrade71, SCHEMA: SCHEMA, VIS_PHOTO_MSG: VIS_PHOTO_MSG, vsGet: vsGet, visKpis: visKpis, visOrderProposal: visOrderProposal, pdvVisState: pdvVisState, hoursOf: hoursOf, hoursTable: hoursTable, periodRange: periodRange, hhmm: hhmm,
-  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, canDecide: canDecide, suppliersOf: suppliersOf, clientsOf: clientsOf, comsOfPf: comsOfPf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };
+  scopeKeys: scopeKeys, portfolioAllowed: portfolioAllowed, nationalAllowed: nationalAllowed, portfolioSummary: portfolioSummary, pfOf: pfOf, READ_ONLY_ROLES: READ_ONLY_ROLES, canDecide: canDecide, suppliersOf: suppliersOf, orgLocs: orgLocs, cdiLoc: cdiLoc, saleLoc: saleLoc, splitTeam: splitTeam, teamBoard: teamBoard, cdiSituation: cdiSituation, cdiSteps: cdiSteps, closingOf: closingOf, acctCan: acctCan, acctJudge: acctJudge, clientsOf: clientsOf, comsOfPf: comsOfPf, reportData: reportData, reportText: reportText, rptScope: rptScope, visLocOf: visLocOf, actorKeyName: actorKeyName, dfull: dfull, DAY: DAY, HOUR: HOUR };
