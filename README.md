@@ -41,6 +41,14 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 `gestRecouv` et `orgRecouv` : CA recouvré (jamais compté deux fois). `recouvRest` : pour chaque recouvrement, montant reversé et reste à reverser. Un reversement solde d'abord les recouvrements confirmés par la structure (`alloc[].rev`, `versements.recs`), puis les ventes déjà encaissées, puis les plus anciennes. Une référence unique par opération ; seul un même `opId` (renvoi réseau) est ignoré, jamais un même montant.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes.
 
+## Notifications (schéma 82)
+
+- `notify(to, titre, texte, go)` : `go = { k, id | ids, st }` désigne le dossier à ouvrir (`mv` mouvement, `rec` recouvrement, `ver` reversement, `req` demande de compte, `biz` alertes et PDV non visités, `px` catalogue, `tab` rubrique…). Un test refuse toute notification sans cible.
+- `st` présent = une tâche est attendue du destinataire. Après chaque opération, `noteSweep` pose `done = { ts, by, how }` sur les notifications dont le dossier n'est plus en attente, quels que soient l'écran utilisé et la personne qui a agi. Lire une notification ne la rend pas « Traitée ».
+- Une notification groupée (plusieurs PDV) n'est traitée que lorsque tous ses dossiers le sont.
+- `src/notifs.js` (application) ouvre l'onglet et la fiche selon le profil. Il ne donne aucun droit : les boutons et le serveur gardent leurs contrôles.
+- La migration relie les anciennes notifications à leur dossier grâce à la référence présente dans leur texte.
+
 ## Équipes des partenaires et distributeurs (schéma 81)
 Stock du commercial : `cdi:<id>`. Il vend sur le stock de sa structure tant qu'elle ne lui a rien confié ; dès la première réception confirmée (`own`), uniquement sur le sien. La vente reste celle de la structure (`seller`), `loc` garde le stock débité.
 Mouvements structure ↔ commercial décidés par la structure, jamais par le DCM (sauf inventaires et écarts). `orgLocs` : stock de la structure et de son équipe.
