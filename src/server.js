@@ -496,8 +496,8 @@ async function runReports(t) {
         try { await systemExec('sysNotify', { to: ['mgr'], title: 'Échec de génération d’un rapport IA', body: key + ' · nouvelle tentative automatique dans une minute' }); } catch (x) { } } }
     if (made.length) { await db.q('INSERT INTO report_runs(ts,key,ok,info) VALUES($1,$2,TRUE,$3)', [Date.now(), null, made.length + ' rapport(s)']);
       const dcm = made.filter(m => m.kind !== 'rcom').length, rc = made.length - dcm;
-      await systemExec('sysNotify', { to: dcm ? ['mgr'] : [], title: 'Rapports IA disponibles', body: dcm + ' rapport(s) généré(s) à lire, modifier et valider (aucune diffusion sans votre validation)' });
-      if (rc) await systemExec('sysNotify', { to: ['rcom'], title: 'Votre rapport IA visibilité est disponible', body: rc + ' rapport(s) — ' + new Date(t).toISOString().slice(0, 10) }); }
+      await systemExec('sysNotify', { to: dcm ? ['mgr'] : [], title: 'Rapports IA disponibles', body: dcm + ' rapport(s) généré(s) à lire, modifier et valider (aucune diffusion sans votre validation)', go: { k: 'tab', id: 'rpt' } });
+      if (rc) await systemExec('sysNotify', { to: ['rcom'], title: 'Votre rapport IA visibilité est disponible', body: rc + ' rapport(s) — ' + new Date(t).toISOString().slice(0, 10), go: { k: 'tab', id: 'rpt' } }); }
     return { made: made.length };
   } finally { RUNNING = false; }
 }
@@ -559,7 +559,7 @@ async function reportsApi(req, res, user, rest, ip) {
     const prim = aud.primary.filter(a => ids.includes(a.id)), all = prim.map(a => [a, 'destinataire']).concat(aud.hierarchy.filter(h => !ids.includes(h.id)).map(a => [a, 'hiérarchie']));
     for (const [a, role] of all) await db.q('INSERT INTO report_reads(report_id,user_id,sent,role) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [r.id, a.id, now, role]); // dédupliqué par utilisateur
     await db.q("UPDATE reports SET status='partagé', shared=$1, shared_by=$2, recipients=$3 WHERE id=$4", [now, user.login, JSON.stringify(all.map(([a, role]) => ({ id: a.id, login: a.login, role }))), r.id]);
-    await systemExec('sysNotify', { to: [...new Set(all.map(([a]) => notifKeyOfAccount(a)))], title: 'Nouveau rapport BBL Energy (' + ({ daily: 'journalier', weekly: 'hebdomadaire', monthly: 'mensuel' }[r.type]) + ')', body: 'Rapport validé par le DCM — à consulter dans « Rapports reçus » (' + r.id + ')' });
+    await systemExec('sysNotify', { to: [...new Set(all.map(([a]) => notifKeyOfAccount(a)))], title: 'Nouveau rapport BBL Energy (' + ({ daily: 'journalier', weekly: 'hebdomadaire', monthly: 'mensuel' }[r.type]) + ')', body: 'Rapport validé par le DCM — à consulter dans « Rapports reçus » (' + r.id + ')', go: { k: 'rpt', id: r.id } });
     log('Rapport', r.id, 'partagé par', user.login, 'à', all.length, 'destinataire(s)'); return send(req, res, 200, { ok: true, status: 'partagé', sent: all.length, anomalies: aud.anomalies }); }
   throw biz('Action inconnue.');
 }
