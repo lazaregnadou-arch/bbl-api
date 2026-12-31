@@ -41,6 +41,16 @@ Chaque vente garde le montant reçu du PDV (`paid`) et les recouvrements en atte
 `gestRecouv` et `orgRecouv` : CA recouvré (jamais compté deux fois). `recouvRest` : pour chaque recouvrement, montant reversé et reste à reverser. Un reversement solde d'abord les recouvrements confirmés par la structure (`alloc[].rev`, `versements.recs`), puis les ventes déjà encaissées, puis les plus anciennes. Une référence unique par opération ; seul un même `opId` (renvoi réseau) est ignoré, jamais un même montant.
 Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes.
 
+## Pilotage et coaching commercial (schéma 83)
+
+- `shared/engine.js`, partie « Pilotage et coaching commercial » : règles internes, sans IA ni service externe. Elle réutilise les objectifs, le R/O, les alertes, les stocks et les périmètres existants.
+- `S.coach` : une feuille de route par acteur et par jour (`FDR-jour-acteur`, unique). `S.coachMsg` : messages, un seul par clé. `S.coachLog` : journal des traitements, visible du DCM seul. Le détail des missions est gardé 21 jours, les bilans 400 jours.
+- `src/coach.js` : planificateur. La file d'attente est déduite des données (`coachDue`), donc rien n'est perdu ni doublé après un arrêt. Lots réglés à environ un quart de seconde ; un acteur en échec est retenté seul (1 min, puis délai doublé jusqu'à 30 min) et signalé au DCM au 3e échec.
+- Moments : feuille de route 06h30, bilan 18h00, messages de 07h00 à 19h00 (réglables par le DCM), jours travaillés seulement, hors absences validées. Après une opération : mise à jour 25 secondes plus tard, pour les seuls acteurs concernés.
+- Une mission passe à « Réalisée » d'après les faits enregistrés (visite géolocalisée, vente, recouvrement, demande de stock…). Seul un accompagnement se termine par une note écrite.
+- Un écart persistant (5 bilans en rouge de suite) informe le responsable direct, une fois par semaine.
+- `COACH_DISABLED=1` arrête le planificateur sans toucher au reste de l'application.
+
 ## Notifications (schéma 82)
 
 - `notify(to, titre, texte, go)` : `go = { k, id | ids, st }` désigne le dossier à ouvrir (`mv` mouvement, `rec` recouvrement, `ver` reversement, `req` demande de compte, `biz` alertes et PDV non visités, `px` catalogue, `tab` rubrique…). Un test refuse toute notification sans cible.

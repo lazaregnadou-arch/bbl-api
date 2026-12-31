@@ -138,7 +138,8 @@ test('refus par défaut : aucune commande métier exécutable par un gestionnair
   // et les reversements des structures de son portefeuille
   const REC = ['recouvConfirm', 'recouvReject', 'versementConfirm', 'versementReject'];
   // suivi des alertes business dont ils sont responsables : étape et commentaire seulement, aucune donnée de gestion modifiée
-  const ALR = ['bizAct'];
+  // coachNote : noter ce qui a été décidé avec un acteur, sur sa propre mission d'accompagnement seulement
+  const ALR = ['bizAct', 'coachNote'];
   assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gest).filter(c => c !== 'notifRead').sort(), STOCK.concat(REC, ALR).sort());
   // depuis le 27/12/2026, la gestionnaire senior tient le stock du Dépôt BBL : même liste fermée
   assert.deepEqual(Object.keys(E.READ_ONLY_ROLES.gsenior).filter(c => c !== 'notifRead').sort(), STOCK.concat(ALR).sort());
