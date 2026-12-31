@@ -143,9 +143,11 @@ const logFailure = (user, cmd, payload, err, ip) => db.q('INSERT INTO commands(v
 const scrub = p => { if (!p || typeof p !== 'object') return p; const c = Object.assign({}, p); delete c.photoData; delete c.depPhotoData; return c; };
 
 /* exécution atomique : le moteur travaille sur un proxy qui trace les changements ; seules les lignes touchées sont écrites */
+let coachSoon = null; // coaching : acteurs touchés par les dernières opérations
 let alertSoon = null, alertT = null; // recalcul des alertes peu après une opération (une seule fois pour une série d'opérations)
 function execute(user, cmd, payload, ip, withView) {
   if (user.id && alertSoon && !alertT) { alertT = setTimeout(() => { alertT = null; alertSoon(); }, 20e3); alertT.unref(); }
+  if (user.id && coachSoon) coachSoon(user);
   const attempt = async left => {
     const P = store.begin(); E.bindState(P); E.setTxHook(store);
     let result;
@@ -869,6 +871,12 @@ async function main() {
   // suivi des PDV et alertes business : à jour toutes les 5 minutes, dès le réveil du serveur, et 20 secondes après une opération
   const suivi = () => settled().then(() => { E.bindState(STATE); if (E.suiviSweep(Date.now(), null, true)) return systemExec('suiviSweep', {}); }).then(settled).then(() => { E.bindState(STATE); if (E.bizSweep(Date.now(), true)) return systemExec('bizSweep', {}); }).catch(e => log('Suivi des PDV :', e.message));
   setInterval(suivi, 5 * 60e3).unref(); alertSoon = suivi;
+
+  /* pilotage et coaching (src/coach.js) : feuille de route le matin, bilan le soir, mise à jour après une opération ; rattrapage au réveil du serveur */
+  if (process.env.COACH_DISABLED !== '1') {
+    const coach = require('./coach.js').createCoach({ engine: E, exec: systemExec, settled, bind: () => E.bindState(STATE), log });
+    coachSoon = coach.touch; setInterval(coach.pass, 60e3).unref(); setInterval(coach.tickAll, 15 * 60e3).unref(); setTimeout(coach.pass, 3e3).unref();
+  }
 
   server.listen(PORT, HOST, () => {
     startupBackup(); suivi();
