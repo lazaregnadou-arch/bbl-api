@@ -51,6 +51,14 @@ Les ventes antérieures n'ont pas de `paid` : jamais comptées comme dettes.
 - Un écart persistant (5 bilans en rouge de suite) informe le responsable direct, une fois par semaine.
 - `COACH_DISABLED=1` arrête le planificateur sans toucher au reste de l'application.
 
+## Promesses, opportunités et prévision (schéma 84)
+
+- **Lecture des commentaires de visite** (`engParse`) : règles internes en français, aucun service externe. Natures : commande, paiement, réapprovisionnement, rendez-vous, demande ; hausse de volume, nouveau PDV, développement ; risque de rupture. Date, quantité, produit et montant sont extraits ; une phrase incertaine est « à préciser ». Le commentaire reste facultatif et une erreur de lecture ne bloque jamais la visite.
+- **`promises`** : un seul suivi ouvert par PDV et par nature. Statuts : en attente, à échéance, honorée, non honorée, reportée, annulée. `engSweep` (chaque minute, n'écrit que s'il y a un changement) les met à jour d'après les ventes, commandes, recouvrements confirmés et visites, et envoie les rappels (veille ouvrée, jour même, échéance dépassée). Conservation : 400 jours.
+- **Habitudes d'achat** (`pdvRhythm`) : à partir de 4 jours d'achat sur 180 jours ; intervalle médian, prochaine commande probable, quantité conseillée par produit. Calculé à la demande, jamais stocké.
+- **Missions** : type `engage` (engagements) ; les ruptures anticipées, baisses et hausses d'achat complètent les missions `visite` (`tg`). Un PDV n'apparaît qu'une fois par jour.
+- **Droits** : `engAct` réservé à l'acteur chargé du suivi, à l'auteur de la visite et à la structure pour ses commerciaux internes. La hiérarchie consulte. Le DAF ne reçoit pas le texte des commentaires.
+
 ## Notifications (schéma 82)
 
 - `notify(to, titre, texte, go)` : `go = { k, id | ids, st }` désigne le dossier à ouvrir (`mv` mouvement, `rec` recouvrement, `ver` reversement, `req` demande de compte, `biz` alertes et PDV non visités, `px` catalogue, `tab` rubrique…). Un test refuse toute notification sans cible.
