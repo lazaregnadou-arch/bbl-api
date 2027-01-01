@@ -869,7 +869,7 @@ async function main() {
   setInterval(() => { settled().then(() => { E.bindState(STATE); if ((STATE.vis && STATE.vis.dotations || []).some(d => d.status === 'en attente' && Date.now() - d.ts >= 7 * 864e5 && !d.alert7)) return systemExec('visReminders', {}); }).catch(e => log('Rappels dotations :', e.message)); }, 15 * 60e3).unref();
 
   // suivi des PDV et alertes business : à jour toutes les 5 minutes, dès le réveil du serveur, et 20 secondes après une opération
-  const suivi = () => settled().then(() => { E.bindState(STATE); if (E.suiviSweep(Date.now(), null, true)) return systemExec('suiviSweep', {}); }).then(settled).then(() => { E.bindState(STATE); if (E.bizSweep(Date.now(), true)) return systemExec('bizSweep', {}); }).catch(e => log('Suivi des PDV :', e.message));
+  const suivi = () => settled().then(() => { E.bindState(STATE); if (E.suiviSweep(Date.now(), null, true)) return systemExec('suiviSweep', {}); }).then(settled).then(() => { E.bindState(STATE); if (E.bizSweep(Date.now(), true)) return systemExec('bizSweep', {}); }).then(settled).then(() => { E.bindState(STATE); if (E.engSweep(Date.now(), true)) return systemExec('engSweep', {}); }).catch(e => log('Suivi des PDV :', e.message));
   setInterval(suivi, 5 * 60e3).unref(); alertSoon = suivi;
 
   /* pilotage et coaching (src/coach.js) : feuille de route le matin, bilan le soir, mise à jour après une opération ; rattrapage au réveil du serveur */
